@@ -12,6 +12,7 @@ Each review gets a work directory for its scratch files. Leases say who is using
 - `review report` refuses with the new reason code `no-triage` while a confirmed or disputed candidate has no `finding-triage` decision. 0.3.0 reported it, and then no triage could be recorded, so a `needs-judgment` call could never be made on it. `review next` asks for triage on disputed candidates as well as confirmed ones.
 - The round cap counts imported v1 rounds once per head: a v1 retry at a head v1 had already reviewed is not a round. A v1 round with no recorded head still counts on its own.
 - `review next` shows `roundsSoFar` with the same count, so a v1 ledger with two rounds at one head and one at another shows 2 where 0.3.0 showed 3. `legacy[].rounds` in `review status` still holds the raw v1 round count.
+- A model ID may have more than one slash. `gateway/provider/model` is accepted wherever `provider/model` was, so a model reached through a gateway can keep its route in the ID. Each segment must be nonempty. The default family is still the first segment, so a caller behind a gateway passes the family, as before. IDs with one slash are unchanged.
 
 ## 0.3.0
 
