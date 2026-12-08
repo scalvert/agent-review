@@ -122,6 +122,29 @@ test("findings without the evidence the policy requires are refused, and nothing
   assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: "opus", head, actor: AGENT }), refused(WORKFLOW_INVALID), "models are provider/model");
 });
 
+test("a model ID has one slash or more, every segment nonempty", () => {
+  for (const model of ["opus", "anthropic/", "/opus", "anthropic//opus", "proxy/anthropic/opus/", "proxy/anthropic opus"]) {
+    const { review, head } = setup({ version: 1 });
+    assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model, head, actor: AGENT }), refused(WORKFLOW_INVALID), `refused: ${model}`);
+  }
+  const { review, head } = setup({ version: 1 });
+  const run = review.recordRun({ slot: "correctness", status: "ok", model: "proxy/anthropic/opus", head, actor: AGENT, findings: [finding(1)] });
+  assert.equal(run.state.rounds[1].runs.correctness.model, "proxy/anthropic/opus", "recorded as given");
+  assert.equal(run.state.rounds[1].runs.correctness.family, "proxy", "the first segment is the default family");
+});
+
+test("a model behind a gateway takes the family the caller gives, and independence compares whole IDs", () => {
+  const { review, head } = setup({ version: 1 });
+  const author = "proxy/anthropic/opus";
+  review.recordRun({ slot: "correctness", status: "ok", model: author, family: "anthropic", head, actor: AGENT, findings: [finding(1)] });
+  review.recordRun({ slot: "security", status: "ok", model: "proxy/openai/gpt", family: "openai", head, actor: AGENT, findings: [finding(2)] });
+  review.advance({ actor: AGENT });
+  const verify = (model, family) => review.decide({ candidate: 1, kind: "finding-verification", label: "confirmed", probability: 0.9, rationale: "r", verifier: { model, family }, head, actor: AGENT });
+  assert.throws(() => verify(author, "anthropic"), refused(REFUSED, ["verifier-not-independent"]), "the author verifying itself");
+  assert.throws(() => verify("other/anthropic/opus", "anthropic"), refused(REFUSED, ["verifier-not-independent"]), "the author's family under another route");
+  assert.doesNotThrow(() => verify("proxy/openai/gpt", "openai"));
+});
+
 test("a verifier from the author's model, or its family when the policy says so, is refused", () => {
   const { review, head } = setup({ version: 1 });
   happyPanel(review, head);

@@ -43,7 +43,7 @@ function checkActor(actor, { human = false } = {}) {
 }
 
 function checkModel(model, what) {
-  if (typeof model !== "string" || !MODEL.test(model)) invalid(`${what} must be provider/model, such as anthropic/opus, got ${JSON.stringify(model)}`);
+  if (typeof model !== "string" || !MODEL.test(model)) invalid(`${what} must be provider/model, such as anthropic/opus, or gateway/provider/model, got ${JSON.stringify(model)}`);
 }
 
 // Findings are named by number: a candidate number before the report, a

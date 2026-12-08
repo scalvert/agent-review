@@ -17,8 +17,11 @@ export const RUN_STATUSES = ["ok", "failed", "skipped"];
 // attested: a caller says it ran the model. The harness cannot check that.
 export const RUNNER_KINDS = ["executed", "attested"];
 
-export const MODEL = /^[\w.-]+\/[\w.:@-]+$/;
+// provider/model, or gateway/provider/model and deeper: a model reached
+// through a gateway often carries the route in its ID. Every segment is
+// nonempty, so "opus", "a//b" and "a/b/" are refused.
+export const MODEL = /^[\w.-]+(\/[\w.:@-]+)+$/;
 
-// The family a model belongs to, when the caller does not say: the provider
-// prefix. Callers that route through a gateway pass the family explicitly.
+// The family a model belongs to, when the caller does not say: the first
+// segment of its ID. Callers that route through a gateway pass the family explicitly.
 export const defaultFamily = (model) => String(model).split("/")[0].toLowerCase();
