@@ -22,6 +22,10 @@ export const RUNNER_KINDS = ["executed", "attested"];
 // nonempty, so "opus", "a//b" and "a/b/" are refused.
 export const MODEL = /^[\w.-]+(\/[\w.:@-]+)+$/;
 
-// The family a model belongs to, when the caller does not say: the first
-// segment of its ID. Callers that route through a gateway pass the family explicitly.
-export const defaultFamily = (model) => String(model).split("/")[0].toLowerCase();
+// The family a model belongs to, when the caller does not say: the provider
+// segment of its ID, which is the first segment of provider/model and the
+// second of gateway/provider/model.
+export const defaultFamily = (model) => {
+  const parts = String(model).split("/");
+  return (parts.length > 2 ? parts[1] : parts[0]).toLowerCase();
+};

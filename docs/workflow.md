@@ -65,5 +65,5 @@ A review that holds only an imported v1 ledger reports `not-started`, with a not
 
 - **Actors are declared.** `human:` and `agent:` are what the caller says. An agent that claims to be a person is not detected.
 - **Runs are attested.** A run recorded through these operations is `attested`. Only a runner adapter that executes the model itself may record `executed`.
-- **Families are declared or derived.** By default the family is the first segment of the model ID. A model ID has one slash (`provider/model`) or more (`gateway/provider/model`), and a caller behind a gateway passes the family, because the first segment is then the gateway. Two names for the same model are not detected.
+- **Families are declared or derived.** By default the family is the provider segment of the model ID: the first segment of `provider/model` and the second of `gateway/provider/model`. A caller can pass the family when the ID does not name the provider that way. Two names for the same model are not detected.
 - **Evidence is present, not proven.** A nonempty `scenario` field does not make the scenario true. That is what verification is for.
