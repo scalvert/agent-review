@@ -20,7 +20,7 @@ Version 0.3. The design is settled, but it has had little use outside one person
 It is not on npm. Install it from a tag:
 
 ```sh
-npm install github:scalvert/agent-review#v0.3.0
+npm install github:scalvert/agent-review#v0.4.0
 ```
 
 ## Quick start
