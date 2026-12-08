@@ -133,7 +133,7 @@ test("a model ID has one slash or more, every segment nonempty", () => {
   assert.equal(run.state.rounds[1].runs.correctness.family, "proxy", "the first segment is the default family");
 });
 
-test("a model behind a gateway takes the family the caller gives, and independence compares whole IDs", () => {
+test("a model behind a gateway takes the family the caller gives, and a family match is refused", () => {
   const { review, head } = setup({ version: 1 });
   const author = "proxy/anthropic/opus";
   review.recordRun({ slot: "correctness", status: "ok", model: author, family: "anthropic", head, actor: AGENT, findings: [finding(1)] });
@@ -143,6 +143,17 @@ test("a model behind a gateway takes the family the caller gives, and independen
   assert.throws(() => verify(author, "anthropic"), refused(REFUSED, ["verifier-not-independent"]), "the author verifying itself");
   assert.throws(() => verify("other/anthropic/opus", "anthropic"), refused(REFUSED, ["verifier-not-independent"]), "the author's family under another route");
   assert.doesNotThrow(() => verify("proxy/openai/gpt", "openai"));
+});
+
+test("under model independence, a gateway-routed author is matched on the whole ID", () => {
+  const { review, head } = setup({ version: 1, independence: { verifier: "model" } });
+  const author = "proxy/anthropic/opus";
+  review.recordRun({ slot: "correctness", status: "ok", model: author, family: "anthropic", head, actor: AGENT, findings: [finding(1)] });
+  review.recordRun({ slot: "security", status: "ok", model: "proxy/openai/gpt", family: "openai", head, actor: AGENT, findings: [finding(2)] });
+  review.advance({ actor: AGENT });
+  const verify = (model, family) => review.decide({ candidate: 1, kind: "finding-verification", label: "confirmed", probability: 0.9, rationale: "r", verifier: { model, family }, head, actor: AGENT });
+  assert.throws(() => verify(author, "openai"), refused(REFUSED, ["verifier-not-independent"]), "the same ID is refused whatever family it declares");
+  assert.doesNotThrow(() => verify("other/anthropic/opus", "anthropic"), "the same model under another route is a different ID");
 });
 
 test("a verifier from the author's model, or its family when the policy says so, is refused", () => {
