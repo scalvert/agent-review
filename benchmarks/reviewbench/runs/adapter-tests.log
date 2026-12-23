@@ -1,0 +1,17 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> test
+> node --test test/*.test.mjs
+
+✔ normalization requires pinned identity and safe paths (80.758697ms)
+✔ real harness CLI raw and verified membership, two synthetic fixture identities (2941.573437ms)
+✔ independence is a precondition; same model family refused (54.365414ms)
+✔ provider uses bounded repo tools, rejects malformed response and false clean success (150.621823ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3518.030413

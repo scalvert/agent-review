@@ -1,0 +1,9 @@
+{
+  "agentReviewRevision":"1765b419814b36dd983ab94a6a248b19f291ac94",
+  "models":[
+    {"identity":"openai/REPLACE_MODEL_A","family":"openai","model":"REPLACE_MODEL_A","baseUrlEnv":"MODEL_A_BASE_URL","keyEnv":"MODEL_A_API_KEY"},
+    {"identity":"anthropic/REPLACE_MODEL_B","family":"anthropic","model":"REPLACE_MODEL_B","baseUrlEnv":"MODEL_B_BASE_URL","keyEnv":"MODEL_B_API_KEY"}
+  ],
+  "budget":{"maxCalls":12,"maxCompletionTokens":5000,"maxTotalTokens":120000,"maxPerCall":2000,"maxInputBytes":240000,"timeoutMs":180000},
+  "maxVerificationsPerTask":12
+}

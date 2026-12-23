@@ -1,0 +1,17 @@
+{
+  "kind": "native Codex smoke feasibility attempt (NOT a model result)",
+  "pr": {
+    "repo": "https://github.com/PierreJanineh/TechDebtMCP",
+    "nwo": "PierreJanineh/TechDebtMCP",
+    "pr_number": 135,
+    "base": "ea0385c7349bbaee04456c57bf0ec3f217d63532",
+    "head": "16a54f0f85a9091f220418850eac6b4122782be5"
+  },
+  "exit_code": 1,
+  "stderr": "WARNING: proceeding, even though we could not create PATH aliases: Read-only file system (os error 30)\nError: failed to initialize in-process app-server client: Read-only file system (os error 30)\n",
+  "diff_sha256": "45e636614bf6ae452b8f09c134fdd5dc2e5b5ce6830923c5d46af82fd011c73b",
+  "diff_lines": 531,
+  "started_at": "2026-12-23T20:43:02Z",
+  "ended_at": "2026-12-23T20:43:12Z",
+  "findings": null
+}

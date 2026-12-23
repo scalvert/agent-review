@@ -1,0 +1,12 @@
+config.local.json
+.env
+.env.*
+!.env.example
+node_modules/
+integrity-new.json
+runs/*
+!runs/adapter-tests.log
+!runs/integrity-results.json
+!runs/pilot/
+runs/pilot/*
+!runs/pilot/result-summary.json

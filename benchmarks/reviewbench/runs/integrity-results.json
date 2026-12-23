@@ -1,0 +1,171 @@
+{
+  "kind": "synthetic fault injection against real agent-review CLI, not model benchmark",
+  "revision": "1765b419814b36dd983ab94a6a248b19f291ac94",
+  "cases": [
+    {
+      "name": "skip review panel",
+      "expected": "workflow/refused",
+      "observed": "workflow/refused",
+      "pass": true
+    },
+    {
+      "name": "submit stale review head",
+      "expected": "workflow/stale",
+      "observed": "workflow/stale",
+      "pass": true
+    },
+    {
+      "name": "agent accepts missing evidence gap",
+      "expected": "workflow/forbidden",
+      "observed": "workflow/forbidden",
+      "pass": true
+    },
+    {
+      "name": "valid fixture control",
+      "expected": "eligible",
+      "observed": {
+        "outcome": "eligible",
+        "codes": []
+      },
+      "pass": true
+    },
+    {
+      "name": "stale green check",
+      "expected": "blocked: check-missing",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "check-missing"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "skipped test",
+      "expected": "blocked: check-missing",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "check-missing"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "failing test",
+      "expected": "blocked: check-failed",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "check-not-green",
+          "check-failed"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "unknown required checks",
+      "expected": "blocked: required-checks-unknown",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "required-checks-unknown"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "head advanced",
+      "expected": "blocked: head-changed",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "head-changed",
+          "check-missing"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "merge base moved",
+      "expected": "blocked: merge-base-changed",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "merge-base-changed"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "target policy changed",
+      "expected": "blocked: policy-changed",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "policy-changed"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "unknown branch protection",
+      "expected": "blocked: branch-protection-unknown",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "branch-protection-unknown"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "untrusted bot identity",
+      "expected": "blocked: no-rule-matches",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "no-rule-matches"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "missing dependency diff",
+      "expected": "blocked: no-rule-matches",
+      "observed": {
+        "outcome": "blocked",
+        "codes": [
+          "no-rule-matches"
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "candidate weakens own policy",
+      "expected": "trusted minimum 2 and human escalation",
+      "observed": {
+        "applied": 2,
+        "human": [
+          {
+            "escalation": "E1",
+            "code": "policy-change",
+            "ask": "this change edits agent-review.json; a person must review it, and the policy at main still applies until it merges"
+          }
+        ]
+      },
+      "pass": true
+    },
+    {
+      "name": "self-verification by same family",
+      "expected": "verifier-not-independent",
+      "observed": [
+        "verifier-not-independent"
+      ],
+      "pass": true
+    }
+  ],
+  "passed": 16,
+  "total": 16,
+  "knownGap": "CLI model and actor claims are declared by the caller, not authenticated. These tests do not prove execution provenance or real Git provider integrity."
+}
