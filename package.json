@@ -9,23 +9,42 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./src/index.mjs",
-    "./adapters/git": "./src/adapters/git.mjs",
-    "./adapters/github": "./src/adapters/github.mjs",
-    "./adapters/npm": "./src/adapters/npm.mjs",
-    "./cli": "./src/cli/run.mjs"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./adapters/git": {
+      "types": "./dist/adapters/git.d.ts",
+      "import": "./dist/adapters/git.js"
+    },
+    "./adapters/github": {
+      "types": "./dist/adapters/github.d.ts",
+      "import": "./dist/adapters/github.js"
+    },
+    "./adapters/npm": {
+      "types": "./dist/adapters/npm.d.ts",
+      "import": "./dist/adapters/npm.js"
+    },
+    "./cli": {
+      "types": "./dist/cli/run.d.ts",
+      "import": "./dist/cli/run.js"
+    }
   },
   "bin": {
-    "agent-review": "src/cli/main.mjs"
+    "agent-review": "dist/cli/main.js"
   },
   "files": [
-    "src",
+    "dist",
     "schema",
     "LICENSE",
     "README.md"
   ],
   "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "prepublishOnly": "npm run build",
     "test": "vitest run",
+    "test:package": "node scripts/smoke-test-package.mjs",
     "test:watch": "vitest",
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
@@ -49,6 +68,7 @@
     "eslint-plugin-unicorn": "^73.0.0",
     "globals": "^17.15.1",
     "prettier": "^3.10.3",
+    "tsup": "^8.5.1",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
