@@ -2,7 +2,7 @@
 // a code, so a caller can act on all of them at once.
 export class WorkflowError extends Error {
   constructor(code, message, reasons = []) {
-    super(reasons.length ? `${message}\n${reasons.map((r) => `  - ${r.message}`).join("\n")}` : message);
+    super(reasons.length > 0 ? `${message}\n${reasons.map((r) => `  - ${r.message}`).join("\n")}` : message);
     this.name = "WorkflowError";
     this.code = code;
     this.reasons = reasons;

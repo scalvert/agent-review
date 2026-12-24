@@ -4,27 +4,31 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 import { NOT_JSON, POLICY_CHANGE, POLICY_INVALID, sha256, trustedPolicy } from "../src/index.mjs";
 import { gitAdapter } from "../src/adapters/git.mjs";
 
+/**
+ * An empty git repository on main, with helpers to change it.
+ * @returns {{ dir: string, git: (...gitArguments: string[]) => string, write: (file: string, text: string) => void, commit: (message: string) => string, adapter: any }} The repository and its helpers.
+ */
 function repo() {
-  const dir = mkdtempSync(join(tmpdir(), "trust-"));
-  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
+  const directory = mkdtempSync(path.join(tmpdir(), "trust-"));
+  const git = (...gitArguments) => execFileSync("git", ["-C", directory, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...gitArguments], { encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
-  const write = (path, text) => {
-    mkdirSync(join(dir, path, ".."), { recursive: true });
-    writeFileSync(join(dir, path), text);
+  const write = (file, text) => {
+    mkdirSync(path.join(directory, file, ".."), { recursive: true });
+    writeFileSync(path.join(directory, file), text);
   };
-  const commit = (msg) => {
+  const commit = (message) => {
     git("add", "-A");
-    git("commit", "-q", "--allow-empty", "-m", msg);
+    git("commit", "-q", "--allow-empty", "-m", message);
     return git("rev-parse", "HEAD");
   };
-  return { dir, git, write, commit, adapter: gitAdapter(dir) };
+  return { dir: directory, git, write, commit, adapter: gitAdapter(directory) };
 }
 
-const policy = (obj) => `${JSON.stringify(obj, null, 2)}\n`;
+const policy = (object) => `${JSON.stringify(object, null, 2)}\n`;
 
 test("a change that weakens the policy is reviewed under the target branch's policy, and goes to a person", () => {
   const r = repo();
@@ -41,7 +45,7 @@ test("a change that weakens the policy is reviewed under the target branch's pol
   assert.equal(t.trusted.source.commit, r.git("rev-parse", "main"));
   assert.equal(t.proposed?.valid, true);
   assert.equal(t.proposed?.deleted, false);
-  assert.deepEqual(t.escalations.map((e) => e.code), [POLICY_CHANGE]);
+  assert.deepEqual(t.escalations.map((escalation) => escalation.code), [POLICY_CHANGE]);
 });
 
 test("deleting the policy file does not remove it from the review", () => {
@@ -49,7 +53,7 @@ test("deleting the policy file does not remove it from the review", () => {
   r.write("agent-review.json", policy({ version: 1, review: { minDepth: "deep" } }));
   r.commit("policy");
   r.git("checkout", "-q", "-b", "delete");
-  rmSync(join(r.dir, "agent-review.json"));
+  rmSync(path.join(r.dir, "agent-review.json"));
   const head = r.commit("delete the policy");
   const t = trustedPolicy({ git: r.adapter, targetRef: "main", head });
   assert.equal(t.trusted.policy.review.minDepth, "deep");
@@ -91,10 +95,10 @@ test("an invalid policy on the target branch is an error, not a fallback to defa
   const r = repo();
   r.write("agent-review.json", "{ not json");
   const head = r.commit("broken policy");
-  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head }), (/** @type {any} */ e) => e.code === NOT_JSON && /at [0-9a-f]{12}/.test(e.message));
+  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head }), (/** @type {any} */ error) => error.code === NOT_JSON && /at [0-9a-f]{12}/.test(error.message));
   r.write("agent-review.json", policy({ version: 1, review: { minReviewers: "two" } }));
   const head2 = r.commit("invalid policy");
-  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head: head2 }), (/** @type {any} */ e) => e.code === POLICY_INVALID);
+  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head: head2 }), (/** @type {any} */ error) => error.code === POLICY_INVALID);
 });
 
 test("an invalid policy proposed by the change is reported, and the trusted one still applies", () => {

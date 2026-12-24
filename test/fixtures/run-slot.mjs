@@ -14,7 +14,8 @@ try {
     findings: [{ title: `from ${slot}`, file: `${slot}.js`, line: 1, precondition: "p", scenario: "s", evidence: "e" }],
   });
   process.stdout.write(JSON.stringify({ changed: r.changed }));
-} catch (e) {
-  process.stderr.write(JSON.stringify({ code: e.code, message: e.message }));
-  process.exit(1);
+} catch (error) {
+  process.stderr.write(JSON.stringify({ code: error.code, message: error.message }));
+  // Nothing runs after this, so the process exits with this code.
+  process.exitCode = 1;
 }

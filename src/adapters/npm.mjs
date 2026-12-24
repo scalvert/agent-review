@@ -17,18 +17,25 @@
 //   not a simple version.
 import { canonicalJson } from "../core/digest.mjs";
 
-const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+const SECTIONS = new Set(["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]);
 // Fields npm may change in a lockfile entry when the version moves.
 const BUMP_FIELDS = new Set(["version", "resolved", "integrity", "dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta", "engines", "funding", "license", "deprecated"]);
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/**
+ * Reads a JSON file at a commit.
+ * @param {any} git The git adapter.
+ * @param {string} commit The commit to read it at.
+ * @param {string} path The file's path in the repository.
+ * @returns {any} The parsed JSON; null if the file is absent, undefined if it is not JSON.
+ */
 function readJson(git, commit, path) {
   const bytes = git.readFile(commit, path);
   if (!bytes) return null;
   try {
     return JSON.parse(bytes.toString("utf8"));
   } catch {
-    return undefined;
+    return;
   }
 }
 
@@ -44,17 +51,33 @@ const host = (url) => {
 
 // v2 lockfiles also carry a nested "dependencies" tree for npm 6; flatten it
 // so its entries get the same checks.
+/**
+ * Flattens a v2 lockfile's nested "dependencies" tree.
+ * @param {any} tree The tree, or a subtree.
+ * @param {string} [prefix] The path of the subtree, ending in a slash.
+ * @param {Record<string, any>} [out] Where to put the entries.
+ * @returns {Record<string, any>} The entries by path.
+ */
 function legacyEntries(tree, prefix = "", out = {}) {
-  for (const [name, e] of Object.entries(tree ?? {})) {
+  const entries = Object.entries(tree ?? {});
+  for (const [name, entry] of entries) {
     const key = `${prefix}${name}`;
-    out[key] = { version: e.version, resolved: e.resolved, integrity: e.integrity };
-    if (e.dependencies) legacyEntries(e.dependencies, `${key}/`, out);
+    out[key] = { version: entry.version, resolved: entry.resolved, integrity: entry.integrity };
+    if (entry.dependencies) legacyEntries(entry.dependencies, `${key}/`, out);
   }
   return out;
 }
 
+/**
+ * Reports how the entries of two lockfiles differ.
+ * @param {Record<string, any>} a The entries before.
+ * @param {Record<string, any>} b The entries after.
+ * @param {string} source Where the entries came from, for the report.
+ * @param {any[]} changes Where to put the changes.
+ */
 function compareEntries(a, b, source, changes) {
-  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
     if (key === "") continue;
     const name = key.replace(/^.*node_modules\//, "");
     const x = a[key];
@@ -76,9 +99,9 @@ function compareEntries(a, b, source, changes) {
     }
     const odd = fields.filter((f) => !BUMP_FIELDS.has(f));
     const problems = [];
-    if (odd.length) problems.push(`${odd.join(", ")} changed`);
+    if (odd.length > 0) problems.push(`${odd.join(", ")} changed`);
     if (x.resolved && y.resolved && host(x.resolved) !== host(y.resolved)) problems.push(`the registry changed from ${host(x.resolved)} to ${host(y.resolved)}`);
-    if (problems.length) changes.push({ name, from: x.version, to: y.version, change: "other", detail: problems.join("; "), source: where });
+    if (problems.length > 0) changes.push({ name, from: x.version, to: y.version, change: "other", detail: problems.join("; "), source: where });
     else changes.push({ name, from: x.version, to: y.version, change: "changed", source: where });
   }
 }
@@ -89,37 +112,62 @@ const range = (r) => {
   return m ? { op: m[1], version: m[2] } : null;
 };
 
-function comparePackageJson(pa, pb, source, changes) {
-  const rest = (p) => Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !SECTIONS.includes(k)));
-  const other = changedFields(rest(pa), rest(pb));
-  if (other.length) changes.push({ name: source, from: null, to: null, change: "other", detail: `${other.join(", ")} changed`, source });
-  for (const section of SECTIONS) {
-    const x = pa?.[section] ?? {};
-    const y = pb?.[section] ?? {};
-    for (const name of new Set([...Object.keys(x), ...Object.keys(y)])) {
-      if (x[name] === y[name]) continue;
-      const where = `${source} ${section}`;
-      if (x[name] === undefined) changes.push({ name, from: null, to: y[name], change: "added", source: where });
-      else if (y[name] === undefined) changes.push({ name, from: x[name], to: null, change: "removed", source: where });
-      else {
-        const a = range(x[name]);
-        const b = range(y[name]);
-        if (!a || !b) changes.push({ name, from: x[name], to: y[name], change: "other", detail: "not a simple version range", source: where });
-        else if (a.op !== b.op) changes.push({ name, from: x[name], to: y[name], change: "other", detail: `the range operator changed from "${a.op}" to "${b.op}"`, source: where });
-        else changes.push({ name, from: a.version, to: b.version, change: "changed", source: where });
-      }
+// A package.json without its dependency sections.
+const nonDependencyFields = (p) => Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !SECTIONS.has(k)));
+
+/**
+ * Reports how one dependency section of two package.json files differs.
+ * @param {Record<string, any>} x The section before.
+ * @param {Record<string, any>} y The section after.
+ * @param {string} where Where the section came from, for the report.
+ * @param {any[]} changes Where to put the changes.
+ */
+function compareSection(x, y, where, changes) {
+  const names = new Set([...Object.keys(x), ...Object.keys(y)]);
+  for (const name of names) {
+    if (x[name] === y[name]) continue;
+    if (x[name] === undefined) changes.push({ name, from: null, to: y[name], change: "added", source: where });
+    else if (y[name] === undefined) changes.push({ name, from: x[name], to: null, change: "removed", source: where });
+    else {
+      const a = range(x[name]);
+      const b = range(y[name]);
+      if (!a || !b) changes.push({ name, from: x[name], to: y[name], change: "other", detail: "not a simple version range", source: where });
+      else if (a.op === b.op) changes.push({ name, from: a.version, to: b.version, change: "changed", source: where });
+      else changes.push({ name, from: x[name], to: y[name], change: "other", detail: `the range operator changed from "${a.op}" to "${b.op}"`, source: where });
     }
   }
 }
 
+/**
+ * Reports how two package.json files differ.
+ * @param {any} pa The package.json before.
+ * @param {any} pb The package.json after.
+ * @param {string} source Where they came from, for the report.
+ * @param {any[]} changes Where to put the changes.
+ */
+function comparePackageJson(pa, pb, source, changes) {
+  const other = changedFields(nonDependencyFields(pa), nonDependencyFields(pb));
+  if (other.length > 0) changes.push({ name: source, from: null, to: null, change: "other", detail: `${other.join(", ")} changed`, source });
+  for (const section of SECTIONS) compareSection(pa?.[section] ?? {}, pb?.[section] ?? {}, `${source} ${section}`, changes);
+}
+
+// A lockfile without its package trees.
+const topLevelFields = (l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== "packages" && k !== "dependencies"));
+
+/**
+ * The npm dependency changes between two commits.
+ * @param {any} git The git adapter.
+ * @param {string} base The commit before.
+ * @param {string} head The commit after.
+ * @returns {any[] | null} The changes, or null when either commit lacks a lockfile with a "packages" map.
+ */
 export function npmDependencyChanges(git, base, head) {
   const before = readJson(git, base, "package-lock.json");
   const after = readJson(git, head, "package-lock.json");
   if (!before || !after || !isObject(before.packages) || !isObject(after.packages)) return null;
   const changes = [];
-  const top = (l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== "packages" && k !== "dependencies"));
-  const topFields = changedFields(top(before), top(after));
-  if (topFields.length) changes.push({ name: "package-lock.json", from: null, to: null, change: "other", detail: `${topFields.join(", ")} changed`, source: "package-lock.json" });
+  const topFields = changedFields(topLevelFields(before), topLevelFields(after));
+  if (topFields.length > 0) changes.push({ name: "package-lock.json", from: null, to: null, change: "other", detail: `${topFields.join(", ")} changed`, source: "package-lock.json" });
   compareEntries(before.packages, after.packages, "package-lock.json", changes);
   if (before.dependencies || after.dependencies) compareEntries(legacyEntries(before.dependencies), legacyEntries(after.dependencies), "package-lock.json dependencies", changes);
   comparePackageJson(before.packages[""], after.packages[""], "package-lock.json root", changes);

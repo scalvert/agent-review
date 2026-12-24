@@ -3,7 +3,7 @@ import { test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import path from "node:path";
 import {
   FORBIDDEN,
   REFUSED,
@@ -32,28 +32,58 @@ const SONNET = "anthropic/sonnet";
 const GPT = "openai/gpt-5.5";
 
 // Refused with exactly these reason codes.
-const refused = (code, reasons) => (/** @type {any} */ e) => {
-  assert.equal(e.code, code, e.message);
-  if (reasons) assert.deepEqual(e.reasons.map((r) => r.code), reasons);
+const refused = (code, reasons) => (/** @type {any} */ error) => {
+  assert.equal(error.code, code, error.message);
+  if (reasons) assert.deepEqual(error.reasons.map((r) => r.code), reasons);
   return true;
 };
 
-function setup(policy, opts = {}) {
+// The order Array#sort uses by default: by text, code unit by code unit.
+const byText = (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+
+/**
+ * The state a reducer reaches from the initial state over these events.
+ * @param {any[]} events The events, in log order.
+ * @returns {any} The state.
+ */
+function replay(events) {
+  let state = initialState();
+  for (const logged of events) state = reduce(state, logged);
+  return state;
+}
+
+/**
+ * A repository with this policy, and a review started on its feature branch.
+ * @param {any} policy The policy to commit.
+ * @param {{ lenses?: string[] }} [options] The lenses to start with.
+ * @returns {{ repo: any, review: any, head: string, state: any }} The repository, the review, the head and the started state.
+ */
+function setup(policy, options = {}) {
   const repo = gitRepo(policy);
   const review = openReview(stateRoot(), REF);
-  const started = review.start({ git: repo.adapter, targetRef: "main", head: "feature", lenses: opts.lenses ?? ["security"], actor: AGENT });
+  const started = review.start({ git: repo.adapter, targetRef: "main", head: "feature", lenses: options.lenses ?? ["security"], actor: AGENT });
   return { repo, review, head: repo.head, state: started.state };
 }
 
-// Two reviewers from two families, one finding each; verified across families.
+/**
+ * Two reviewers from two families, one finding each; verified across families.
+ * @param {any} review The review.
+ * @param {string} head The head the runs are for.
+ */
 function happyPanel(review, head) {
   review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1)] });
   review.recordRun({ slot: "security", status: "ok", model: GPT, head, actor: AGENT, findings: [finding(2)] });
   review.advance({ actor: AGENT });
 }
 
-// The happy panel, with candidate 1 confirmed at a severity and candidate 2
-// refuted, then reported.
+/**
+ * The happy panel, with candidate 1 confirmed at a severity and candidate 2
+ * refuted, then reported.
+ * @param {any} review The review.
+ * @param {string} head The head the runs are for.
+ * @param {string} [severity] Candidate 1's severity.
+ * @returns {any} The state after the report.
+ */
 function reportOne(review, head, severity = "should-fix") {
   happyPanel(review, head);
   for (const [kind, label] of [["finding-verification", "confirmed"], ["finding-severity", severity], ["finding-origin", "introduced"], ["finding-triage", "agent-fixable"]]) {
@@ -245,7 +275,7 @@ test("a pull request that weakens its policy is reviewed under the trusted one, 
   const s = review.start({ git: repo.adapter, targetRef: "main", head: "feature", actor: AGENT }).state;
   assert.equal(s.rounds[1].plan.requirements.minFamilies, 2);
   assert.deepEqual(next(s).human.map((h) => h.code), ["policy-change"]);
-  assert.throws(() => review.start({ git: repo.adapter, targetRef: "main", head, actor: AGENT, overrides: { independence: { minFamilies: 1 } } }), (/** @type {any} */ e) => e.code === WEAKENING);
+  assert.throws(() => review.start({ git: repo.adapter, targetRef: "main", head, actor: AGENT, overrides: { independence: { minFamilies: 1 } } }), (/** @type {any} */ error) => error.code === WEAKENING);
 });
 
 test("a change to an escalation path goes to a person", () => {
@@ -298,7 +328,7 @@ test("a failed run: an agent retries, or only a person accepts the gap, and the 
   review.recordRun({ slot: "security", status: "ok", model: GPT, head, actor: AGENT });
   review.recordRun({ slot: "tests", status: "failed", reason: "model timed out", head, actor: AGENT });
   assert.throws(() => review.advance({ actor: AGENT }), refused(REFUSED, ["run-failed"]));
-  assert.deepEqual(inbox([{ ref: REF, state: review.read() }]).map((i) => i.code), ["run-failed"]);
+  assert.deepEqual(inbox([{ ref: REF, state: review.read() }]).map((item) => item.code), ["run-failed"]);
   assert.throws(() => review.acceptGap({ slot: "tests", reason: "skip it", actor: AGENT }), refused(FORBIDDEN));
   review.acceptGap({ slot: "tests", reason: "the tests lens is down today", actor: HUMAN });
   review.advance({ actor: AGENT });
@@ -336,21 +366,21 @@ test("parallel reviewer processes on different slots all land", async () => {
   const lenses = ["security", "tests", "docs", "api-compat", "data", "taste", "spec-fit"];
   openReview(root, REF).start({ git: repo.adapter, targetRef: "main", head: "feature", lenses, actor: AGENT });
   const slots = ["correctness", ...lenses];
-  const fixture = new URL("./fixtures/run-slot.mjs", import.meta.url).pathname;
+  const fixture = new URL("fixtures/run-slot.mjs", import.meta.url).pathname;
   const results = await Promise.all(
     slots.map(
-      (slot, i) =>
+      (slot, index) =>
         new Promise((resolve) => {
-          const c = spawn("node", [fixture, root, REF.repo, REF.key, slot, i % 2 ? GPT : OPUS, repo.head]);
-          let err = "";
-          c.stderr.on("data", (d) => (err += d));
-          c.on("close", (status) => resolve({ status, err }));
+          const c = spawn("node", [fixture, root, REF.repo, REF.key, slot, index % 2 ? GPT : OPUS, repo.head]);
+          let error = "";
+          c.stderr.on("data", (d) => (error += d));
+          c.on("close", (status) => resolve({ status, err: error }));
         }),
     ),
   );
   assert.deepEqual(results.filter((r) => r.status !== 0), []);
   const s = openReview(root, REF).read();
-  assert.deepEqual(Object.keys(s.rounds[1].runs).sort(), [...slots].sort());
+  assert.deepEqual(Object.keys(s.rounds[1].runs).toSorted(byText), slots.toSorted(byText));
   assert.equal(s.findings.length, slots.length);
   assert.equal(new Set(s.findings.map((f) => f.id)).size, slots.length, "finding IDs stay unique");
 });
@@ -372,11 +402,11 @@ test("a blocker needs a second verifier from another model when the policy says 
 
 test("legacy v1 history alone is not a review under the policy", () => {
   const root = stateRoot();
-  const path = legacyV1Path(root, REF);
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, JSON.stringify({ schema: "scalvert.review/v1", repo: REF.repo, key: REF.key, rounds: [{ round: 1 }], findings: [{ id: "F1", disposition: { as: "fixed" } }] }));
+  const ledgerPath = legacyV1Path(root, REF);
+  mkdirSync(path.dirname(ledgerPath), { recursive: true });
+  writeFileSync(ledgerPath, JSON.stringify({ schema: "scalvert.review/v1", repo: REF.repo, key: REF.key, rounds: [{ round: 1 }], findings: [{ id: "F1", disposition: { as: "fixed" } }] }));
   const review = openReview(root, REF);
-  importLegacyV1(review.log, REF, path);
+  importLegacyV1(review.log, REF, ledgerPath);
   const n = next(review.read());
   assert.equal(n.status, "not-started");
   assert.match(n.note, /v1 history only/);
@@ -447,14 +477,14 @@ test("next asks for the change's classification when merge eligibility is on", (
 
 test("the round cap: an agent is refused past it, a person can go past it, and v1 rounds count", () => {
   const { repo, review } = setup({ version: 1, review: { maxRounds: 2 } });
-  const again = (msg, actor = AGENT, pastCap = false) => {
-    repo.write("src/a.js", `${msg}\n`);
-    repo.commit(msg);
-    return review.start({ git: repo.adapter, targetRef: "main", head: "feature", lenses: ["security"], pastCap, actor });
+  const again = (message, actor = AGENT, isPastCap = false) => {
+    repo.write("src/a.js", `${message}\n`);
+    repo.commit(message);
+    return review.start({ git: repo.adapter, targetRef: "main", head: "feature", lenses: ["security"], pastCap: isPastCap, actor });
   };
   again("two");
   assert.throws(() => again("three"), refused(REFUSED, ["round-cap"]));
-  assert.throws(() => again("three-b", AGENT, true), (/** @type {any} */ e) => e.code === "workflow/forbidden", "--past-cap is a person's call");
+  assert.throws(() => again("three-b", AGENT, true), (/** @type {any} */ error) => error.code === "workflow/forbidden", "--past-cap is a person's call");
   const s = again("three-c", HUMAN, true).state;
   assert.equal(s.round, 3);
   assert.equal(s.rounds[3].pastCap, true);
@@ -462,12 +492,12 @@ test("the round cap: an agent is refused past it, a person can go past it, and v
 
   // A review imported from a v1 ledger with 3 rounds is already at the default cap.
   const root = stateRoot();
-  const ref = { repo: "acme/old", key: "1" };
-  const v1 = legacyV1Path(root, ref);
-  mkdirSync(join(v1, ".."), { recursive: true });
-  writeFileSync(v1, JSON.stringify({ schema: "scalvert.review/v1", repo: ref.repo, key: ref.key, rounds: [{ round: 1 }, { round: 2 }, { round: 3 }], findings: [] }));
-  const old = openReview(root, ref);
-  importLegacyV1(old.log, ref, v1);
+  const reference = { repo: "acme/old", key: "1" };
+  const v1 = legacyV1Path(root, reference);
+  mkdirSync(path.join(v1, ".."), { recursive: true });
+  writeFileSync(v1, JSON.stringify({ schema: "scalvert.review/v1", repo: reference.repo, key: reference.key, rounds: [{ round: 1 }, { round: 2 }, { round: 3 }], findings: [] }));
+  const old = openReview(root, reference);
+  importLegacyV1(old.log, reference, v1);
   const fresh = gitRepo({ version: 1 });
   assert.throws(() => old.start({ git: fresh.adapter, targetRef: "main", head: "feature", actor: AGENT }), refused(REFUSED, ["round-cap"]));
   assert.equal(next(old.read()).roundsSoFar, 3, "next shows the rounds so far");
@@ -475,20 +505,20 @@ test("the round cap: an agent is refused past it, a person can go past it, and v
 
 test("the round cap counts one v1 round per head: v1 retries at the same head are not rounds", () => {
   const root = stateRoot();
-  const ref = { repo: "acme/retried", key: "7" };
-  const v1 = legacyV1Path(root, ref);
-  mkdirSync(join(v1, ".."), { recursive: true });
+  const reference = { repo: "acme/retried", key: "7" };
+  const v1 = legacyV1Path(root, reference);
+  mkdirSync(path.join(v1, ".."), { recursive: true });
   // v1 started a round on every run: two reviews of head a, one of head b.
   const rounds = [{ round: 1, head: "a" }, { round: 2, head: "a" }, { round: 3, head: "b" }];
-  writeFileSync(v1, JSON.stringify({ schema: "scalvert.review/v1", repo: ref.repo, key: ref.key, rounds, findings: [] }));
-  const old = openReview(root, ref);
-  importLegacyV1(old.log, ref, v1);
+  writeFileSync(v1, JSON.stringify({ schema: "scalvert.review/v1", repo: reference.repo, key: reference.key, rounds, findings: [] }));
+  const old = openReview(root, reference);
+  importLegacyV1(old.log, reference, v1);
   assert.equal(next(old.read()).roundsSoFar, 2);
   const fresh = gitRepo({ version: 1 });
   const s = old.start({ git: fresh.adapter, targetRef: "main", head: "feature", actor: AGENT }).state;
   assert.equal(s.rounds[1].pastCap, false, "two reviewed heads leave room under the default cap of 3");
   assert.equal(s.legacy[0].rounds, 3, "the imported round count is unchanged");
-  assert.deepEqual(Object.keys(publicState(s).legacy[0]).sort(), ["digest", "findings", "path", "rounds", "seq"], "status shows a v1 entry in its old shape");
+  assert.deepEqual(Object.keys(publicState(s).legacy[0]).toSorted(byText),["digest", "findings", "path", "rounds", "seq"], "status shows a v1 entry in its old shape");
   assert.equal(publicState(s).legacy[0].rounds, 3);
 });
 
@@ -534,7 +564,7 @@ test("a finding reported in an earlier round can be disposed in a later one", ()
   const s = review.dispose({ finding: 1, as: "fixed", actor: AGENT }).state;
   assert.equal(s.findings.find((f) => f.number === 1).disposition.as, "fixed");
   // Clearing it is still a person's call, and a dropped candidate has no finding number.
-  assert.throws(() => review.dispose({ finding: 1, as: "wrong", actor: AGENT }), (/** @type {any} */ e) => e.code === "workflow/forbidden");
+  assert.throws(() => review.dispose({ finding: 1, as: "wrong", actor: AGENT }), (/** @type {any} */ error) => error.code === "workflow/forbidden");
   assert.throws(() => review.dispose({ finding: 2, as: "fixed", actor: AGENT }), refused(REFUSED, ["unknown-finding"]));
   assert.throws(() => review.dispose({ finding: "F1", as: "fixed", actor: AGENT }), refused(WORKFLOW_INVALID), "an internal key is not a number");
 });
@@ -576,13 +606,13 @@ test("a log from before 0.3, without candidate or finding numbers, is numbered t
   const review = openReview(root, REF);
   review.start({ git: repo.adapter, targetRef: "main", head: "feature", lenses: ["security"], actor: AGENT });
   const s = reportOne(review, repo.head, "blocker");
-  const old = openLog(root, REF).read().events.map((e) => {
-    const data = structuredClone(e.data);
-    if (e.type === "finding.added") delete data.candidate;
-    if (e.type === "review.reported") delete data.report.numbers;
-    return { ...e, data };
+  const old = openLog(root, REF).read().events.map((logged) => {
+    const data = structuredClone(logged.data);
+    if (logged.type === "finding.added") delete data.candidate;
+    else if (logged.type === "review.reported") delete data.report.numbers;
+    return { ...logged, data };
   });
-  const rebuilt = old.reduce((state, e) => reduce(state, e), initialState());
+  const rebuilt = replay(old);
   assert.deepEqual(rebuilt.findings.map((f) => [f.candidate, f.number]), s.findings.map((f) => [f.candidate, f.number]));
   assert.deepEqual(rebuilt.rounds[1].report.numbers, s.rounds[1].report.numbers);
 });
@@ -600,15 +630,27 @@ test("a dispute raised by 0.2, whose message names a key, is shown with the find
   for (const [kind, label] of [["finding-severity", "should-fix"], ["finding-origin", "introduced"], ["finding-triage", "agent-fixable"]]) review.decide({ candidate: 2, kind, label, probability: 0.8, rationale: "r", verifier: { model: OPUS }, head: repo.head, actor: AGENT });
   review.report({ actor: AGENT });
   // The log as 0.2 wrote it: no numbers, and the message 0.2 wrote.
-  const old = openLog(root, REF).read().events.map((e) => {
-    const data = structuredClone(e.data);
-    if (e.type === "finding.added") delete data.candidate;
-    if (e.type === "review.reported") delete data.report.numbers;
-    if (e.type === "escalation.raised") data.message = `verifiers disagree on ${data.finding} (${OPUS}: confirmed, ${SONNET}: refuted); a person decides whether it is real`;
-    return { ...e, data };
+  const old = openLog(root, REF).read().events.map((logged) => {
+    const data = structuredClone(logged.data);
+    switch (logged.type) {
+      case "finding.added": {
+        delete data.candidate;
+        break;
+      }
+      case "review.reported": {
+        delete data.report.numbers;
+        break;
+      }
+      case "escalation.raised": {
+        data.message = `verifiers disagree on ${data.finding} (${OPUS}: confirmed, ${SONNET}: refuted); a person decides whether it is real`;
+        break;
+      }
+      // Other events are as 0.2 wrote them.
+    }
+    return { ...logged, data };
   });
-  assert.ok(old.some((e) => e.type === "escalation.raised" && /\bF2\b/.test(e.data.message)), "the 0.2 message names the key");
-  const s = old.reduce((state, e) => reduce(state, e), initialState());
+  assert.ok(old.some((logged) => logged.type === "escalation.raised" && /\bF2\b/.test(logged.data.message)), "the 0.2 message names the key");
+  const s = replay(old);
   const key = /\bF[0-9]+\b/;
   const [item] = inbox([{ ref: REF, state: s }]);
   assert.match(item.ask, /^verifiers disagree on finding 1 \(/, "the disputed finding is the round's first number");
@@ -620,7 +662,8 @@ test("no output names a finding by its internal key", () => {
   const { review, head } = setup({ version: 1, independence: { verifier: "model" } });
   happyPanel(review, head);
   const key = /\bF[0-9]+\b/;
-  assert.doesNotMatch(JSON.stringify(next(review.read())), key, "verifying");
+  const verifying = next(review.read());
+  assert.doesNotMatch(JSON.stringify(verifying), key, "verifying");
   review.merge({ into: 1, duplicates: [2], actor: AGENT });
   const v = (label, model) => review.decide({ candidate: 1, kind: "finding-verification", label, probability: 0.9, rationale: "r", verifier: { model }, head, actor: AGENT });
   v("confirmed", GPT);
@@ -632,8 +675,8 @@ test("no output names a finding by its internal key", () => {
   const refusal = (() => {
     try {
       review.dispose({ finding: 1, as: "fixed", actor: AGENT });
-    } catch (e) {
-      return e;
+    } catch (error) {
+      return error;
     }
   })();
   assert.doesNotMatch(JSON.stringify({ message: refusal.message, reasons: refusal.reasons }), key);
@@ -641,15 +684,19 @@ test("no output names a finding by its internal key", () => {
 
 test("sparse lists and URLs that are not https URLs are refused before anything is written", () => {
   const { review, head } = setup({ version: 1 });
-  const sparse = new Array(2);
-  sparse[0] = { file: "src/b.js", line: 2 };
+  // A list of length 2 with only its first slot set: the second is a hole.
+  const sparse = [{ file: "src/b.js", line: 2 }];
+  sparse.length = 2;
   assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1, { instances: sparse })] }), refused(REFUSED, ["finding-field"]));
-  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1, { instances: [{ file: "   " }] })] }), refused(REFUSED, ["finding-field"]));
-  const holes = new Array(1);
-  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: holes }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID);
+  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1, { instances: [{ file: ' '.repeat(3) }] })] }), refused(REFUSED, ["finding-field"]));
+  // A list of length 1 that is all hole.
+  const holes = [];
+  holes.length = 1;
+  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: holes }), (/** @type {any} */ error) => error.code === WORKFLOW_INVALID);
   review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1)] });
+  // eslint-disable-next-line unicorn/prefer-https -- the test checks that a plain http URL is refused
   for (const url of ["https://", "https://a b", "http://example.com", new URL("https://example.com/x")]) {
-    assert.throws(() => review.link({ finding: 1, thread: "T1", url, actor: AGENT }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID, String(url));
+    assert.throws(() => review.link({ finding: 1, thread: "T1", url, actor: AGENT }), (/** @type {any} */ error) => error.code === WORKFLOW_INVALID, String(url));
   }
 });
 
@@ -677,7 +724,7 @@ test("a finding can be linked to the host's review thread, by finding number", (
   }
   review.report({ actor: AGENT });
   assert.throws(() => review.link({ finding: 9, thread: "PRRT_1", actor: AGENT }), refused(REFUSED, ["unknown-finding"]));
-  assert.throws(() => review.link({ finding: 1, thread: "PRRT_1", url: "http://x", actor: AGENT }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID);
+  assert.throws(() => review.link({ finding: 1, thread: "PRRT_1", url: "http://x", actor: AGENT }), (/** @type {any} */ error) => error.code === WORKFLOW_INVALID);
   review.link({ finding: 1, thread: "PRRT_1", url: "https://github.com/acme/widgets/pull/7#discussion_r1", actor: AGENT });
   assert.equal(review.link({ finding: 1, thread: "PRRT_1", url: "https://github.com/acme/widgets/pull/7#discussion_r1", actor: AGENT }).changed, false);
   const f = review.read().findings.find((x) => x.number === 1);

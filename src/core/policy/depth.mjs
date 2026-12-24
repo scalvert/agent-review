@@ -10,8 +10,10 @@ import { INVALID, PolicyError } from "./load.mjs";
 const rank = (d) => DEPTHS.indexOf(d);
 
 /**
- * @param {any} policy
- * @param {{ flag?: string | null | undefined, user?: string | null | undefined, suggested?: string | undefined, changedPaths?: string[] | undefined }} [options]
+ * Chooses the depth for one run, then applies the policy's floors.
+ * @param {any} policy The resolved policy.
+ * @param {{ flag?: string | null | undefined, user?: string | null | undefined, suggested?: string | undefined, changedPaths?: string[] | undefined }} [options] The --depth flag, the user's default, the diff's suggestion and the changed paths.
+ * @returns {{ depth: string, chosen: string, source: string, raisedBy: object[] }} The depth, the choice it started from and where that came from, and each floor that raised it.
  */
 export function resolveDepth(policy, { flag = null, user = null, suggested = "standard", changedPaths = [] } = {}) {
   for (const [name, v] of /** @type {[string, string | null][]} */ ([["--depth", flag], ["user default", user], ["suggestion", suggested]])) {
@@ -29,9 +31,9 @@ export function resolveDepth(policy, { flag = null, user = null, suggested = "st
     raisedBy.push({ rule: "review.minDepth", from: depth, to: policy.review.minDepth });
     depth = policy.review.minDepth;
   }
-  const hits = matchPaths(changedPaths, policy.review.deepPaths);
-  if (hits.length && depth !== "deep") {
-    raisedBy.push({ rule: "review.deepPaths", from: depth, to: "deep", path: hits[0].path, glob: hits[0].glob });
+  const [hit] = matchPaths(changedPaths, policy.review.deepPaths);
+  if (depth !== "deep" && hit) {
+    raisedBy.push({ rule: "review.deepPaths", from: depth, to: "deep", path: hit.path, glob: hit.glob });
     depth = "deep";
   }
   return { depth, chosen, source, raisedBy };

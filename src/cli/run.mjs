@@ -24,7 +24,8 @@ import { cliStateRoot } from "./state-root.mjs";
 
 // The state root the command line uses, for consumers that read the same
 // reviews.
-export { cliStateRoot };
+export { cliStateRoot } from "./state-root.mjs";
+
 import { githubFacts, pullState } from "../adapters/github.mjs";
 import { npmDependencyChanges } from "../adapters/npm.mjs";
 import { activeRound, applyGc, dryRunExecutor, evaluateEligibility, importLegacyV1, legacyV1Path, localFacts, planGc, prepareMerge, releaseWorkdir, workdir, DEFAULT_IDLE_DAYS, DEFAULT_LEASE_MS } from "../index.mjs";
@@ -103,7 +104,7 @@ const COMMANDS = {
         kind: need(o, "kind"),
         label: need(o, "label"),
         probability: p,
-        rationale: o["rationale-file"] != null ? readText(o["rationale-file"]).trim() : (o.rationale ?? null),
+        rationale: o["rationale-file"] == null ? (o.rationale ?? null) : readText(o["rationale-file"]).trim(),
         verifier: { model: need(o, "verifier-model"), family: o["verifier-family"] ?? null },
         head: h.head(need(o, "head")),
         actor: h.actor(),
@@ -128,7 +129,7 @@ const COMMANDS = {
     options: { finding: { type: "string" }, as: { type: "string" }, note: { type: "string" }, "note-file": { type: "string" } },
     run: (o, h) => {
       if (o.note != null && o["note-file"] != null) throw new UsageError("use --note or --note-file, not both");
-      const note = o["note-file"] != null ? readText(o["note-file"]).trim() : (o.note ?? null);
+      const note = o["note-file"] == null ? (o.note ?? null) : readText(o["note-file"]).trim();
       return h.review().dispose({ finding: number(o, "finding"), as: need(o, "as"), note, actor: h.actor(), opId: o["op-id"] });
     },
   },
@@ -191,16 +192,16 @@ const COMMANDS = {
     readOnly: true,
     noRef: true,
     run: (o, h) => {
-      const refs = listReviews(h.root()).filter((r) => !o.repo || r.repo === o.repo);
+      const references = listReviews(h.root()).filter((r) => !o.repo || r.repo === o.repo);
       // One review this build cannot read must not hide the others. It is
       // listed for a person instead.
       const items = [];
       const readable = [];
-      for (const ref of refs) {
+      for (const reference of references) {
         try {
-          readable.push({ ref, state: openReview(h.root(), ref).read() });
-        } catch (e) {
-          items.push({ repo: ref.repo, key: ref.key, round: null, code: "unreadable", ask: `this review cannot be read (${e.code ?? "error"}): ${e.message.split("\n")[0]}` });
+          readable.push({ ref: reference, state: openReview(h.root(), reference).read() });
+        } catch (error) {
+          items.push({ repo: reference.repo, key: reference.key, round: null, code: "unreadable", ask: `this review cannot be read (${error.code ?? "error"}): ${error.message.split("\n", 1)[0]}` });
         }
       }
       return [...inbox(readable), ...items];
@@ -210,14 +211,14 @@ const COMMANDS = {
     summary: "The review's work directory for scratch files, created if missing, with a lease that keeps gc away. --lease <id> renews a lease; --release ends it.",
     options: { lease: { type: "string" }, "lease-hours": { type: "string" }, pid: { type: "string" }, release: { type: "boolean" } },
     run: (o, h) => {
-      const ref = { repo: need(o, "repo"), key: need(o, "key") };
+      const reference = { repo: need(o, "repo"), key: need(o, "key") };
       if (o.release) {
         if (o["lease-hours"] != null || o.pid != null) throw new UsageError("--release takes only --lease");
-        return releaseWorkdir(h.root(), ref, { lease: need(o, "lease"), actor: h.actor() });
+        return releaseWorkdir(h.root(), reference, { lease: need(o, "lease"), actor: h.actor() });
       }
       const hours = o["lease-hours"] == null ? DEFAULT_LEASE_MS / 3_600_000 : wholeNumber("lease-hours", o["lease-hours"], "hours");
       const pid = o.pid == null ? null : wholeNumber("pid", o.pid, "a process ID");
-      return workdir(h.root(), ref, { actor: h.actor(), lease: o.lease ?? null, leaseMs: hours * 3_600_000, pid });
+      return workdir(h.root(), reference, { actor: h.actor(), lease: o.lease ?? null, leaseMs: hours * 3_600_000, pid });
     },
   },
   workdirs: {
@@ -241,12 +242,12 @@ const COMMANDS = {
     // The whole result is printed either way; a directory that could not be
     // removed makes the run fail after it.
     failure: (out) => {
-      const failed = out.applied ? out.items.filter((i) => i.status === "failed") : [];
-      if (!failed.length) return null;
+      const failed = out.applied ? out.items.filter((item) => item.status === "failed") : [];
+      if (failed.length === 0) return null;
       return {
         code: "store/remove-failed",
         message: `${failed.length} work ${failed.length === 1 ? "directory" : "directories"} could not be removed`,
-        reasons: failed.map((i) => ({ ...i.reasons[0], path: i.path })),
+        reasons: failed.map((item) => ({ ...item.reasons[0], path: item.path })),
       };
     },
   },
@@ -268,6 +269,12 @@ const COMMANDS = {
 
 const list = (s) => (s ? s.split(",").map((x) => x.trim()).filter(Boolean) : []);
 
+/**
+ * A required option's value.
+ * @param {Record<string, any>} o The parsed options.
+ * @param {string} name The option's name, without --.
+ * @returns {any} Its value.
+ */
 function need(o, name) {
   if (o[name] == null || o[name] === "") throw new UsageError(`--${name} is required`);
   return o[name];
@@ -275,80 +282,118 @@ function need(o, name) {
 
 // Candidates and findings are named by the numbers the harness shows: 1, 2,
 // 3. An internal key such as F2 is refused, so it never becomes a habit.
+/**
+ * Reads a candidate or finding number.
+ * @param {string} name The option's name, for the error.
+ * @param {string} s The text given.
+ * @returns {number} The number.
+ */
 function toNumber(name, s) {
   if (/^[1-9][0-9]*$/.test(s)) return Number(s);
   if (/^F[0-9]+$/i.test(s)) throw new UsageError(`--${name} takes a number as the harness shows it, such as 2, not ${s}`);
   throw new UsageError(`--${name} takes a number from 1, got ${JSON.stringify(s)}`);
 }
 const number = (o, name) => toNumber(name, need(o, name));
+/**
+ * Reads a whole number, zero or more.
+ * @param {string} name The option's name, for the error.
+ * @param {string} s The text given.
+ * @param {string} [what] What it counts, for the error.
+ * @returns {number} The number.
+ */
 function wholeNumber(name, s, what = "days") {
   if (/^[0-9]+$/.test(s)) return Number(s);
   throw new UsageError(`--${name} takes a whole number of ${what}, got ${JSON.stringify(s)}`);
 }
 
+/**
+ * Plans gc from the command's options.
+ * @param {Record<string, any>} o The parsed options.
+ * @param {any} h The command's helpers.
+ * @returns {any} The gc plan.
+ */
 function gcPlan(o, h) {
   const idleDays = o["idle-days"] == null ? DEFAULT_IDLE_DAYS : wholeNumber("idle-days", o["idle-days"]);
-  const hostState = o.offline ? () => null : (ref) => pullState(ref);
+  const hostState = o.offline ? () => null : (reference) => pullState(reference);
   return planGc(h.root(), { idleDays, repo: o.repo ?? null, hostState, checkRepo: repoWorkState });
 }
 const numbers = (o, name) => list(need(o, name)).map((s) => toNumber(name, s));
 
 // A file the caller named that cannot be read is a usage error, exit 2.
+/**
+ * Reads a text file the caller named, or stdin for -.
+ * @param {string} path The file, or - for stdin.
+ * @returns {string} Its text.
+ */
 function readText(path) {
   try {
-    return path === "-" ? readFileSync(0, "utf8") : readFileSync(path, "utf8");
-  } catch (e) {
-    throw new UsageError(`${path}: cannot read (${e.code ?? e.message})`);
+    return readFileSync(path === "-" ? 0 : path, "utf8");
+  } catch (error) {
+    throw new UsageError(`${path}: cannot read (${error.code ?? error.message})`);
   }
 }
 
+/**
+ * Reads a JSON file the caller named, or stdin for -.
+ * @param {string} path The file, or - for stdin.
+ * @returns {any} The parsed JSON.
+ */
 function readJson(path) {
   try {
     return JSON.parse(readText(path));
-  } catch (e) {
-    throw new UsageError(`${path}: not valid JSON (${e.message})`);
+  } catch (error) {
+    throw new UsageError(`${path}: not valid JSON (${error.message})`);
   }
 }
 
+/**
+ * The usage text.
+ * @returns {string} Every command, with the common options.
+ */
 function usage() {
   const lines = ["Usage: agent-review <command> [options]", "", "Commands:"];
   for (const [name, c] of Object.entries(COMMANDS)) lines.push(`  ${name.padEnd(18)} ${c.summary}`);
-  lines.push("", "Common options: --repo owner/name --key <pr|branch> --actor human:<name>|agent:<runtime> --state <dir> --cwd <repo dir> --op-id <id>");
-  lines.push("The actor can also come from AGENT_REVIEW_ACTOR. Every mutating command needs one.");
-  lines.push("Output is JSON, or short text at a terminal. --json and --text choose explicitly.");
+  lines.push("", "Common options: --repo owner/name --key <pr|branch> --actor human:<name>|agent:<runtime> --state <dir> --cwd <repo dir> --op-id <id>", "The actor can also come from AGENT_REVIEW_ACTOR. Every mutating command needs one.", "Output is JSON, or short text at a terminal. --json and --text choose explicitly.");
   return lines.join("\n");
 }
 
-export function main(argv, { env = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
-  const name = COMMANDS[`${argv[0]} ${argv[1]}`] ? `${argv[0]} ${argv[1]}` : argv[0];
-  const cmd = COMMANDS[name];
-  if (!cmd) {
-    (argv.length && !["-h", "--help", "help"].includes(argv[0]) ? stderr : stdout).write(`${usage()}\n`);
-    return argv.length && !["-h", "--help", "help"].includes(argv[0]) ? 2 : 0;
+/**
+ * Runs one command.
+ * @param {any[]} argv The arguments after the program name.
+ * @param {{ env?: Record<string, string | undefined>, stdout?: any, stderr?: any }} [io] The environment and where output goes.
+ * @returns {number} The exit code: 0, 1 when refused or failed, 2 for a usage error.
+ */
+export function main(argv, { env: environment = process.env, stdout = process.stdout, stderr = process.stderr } = {}) {
+  const pair = `${argv[0]} ${argv[1]}`;
+  const name = Object.hasOwn(COMMANDS, pair) ? pair : argv[0];
+  const command = COMMANDS[name];
+  if (!command) {
+    (argv.length > 0 && !["-h", "--help", "help"].includes(argv[0]) ? stderr : stdout).write(`${usage()}\n`);
+    return argv.length > 0 && !["-h", "--help", "help"].includes(argv[0]) ? 2 : 0;
   }
   const rest = argv.slice(name.split(" ").length);
-  let textOut = false;
+  let isTextOut = false;
   try {
     let parsed;
     try {
-      parsed = parseArgs({ args: rest, options: { ...COMMON, ...cmd.options }, strict: true, allowPositionals: false });
-    } catch (e) {
-      throw new UsageError(e.message);
+      parsed = parseArgs({ args: rest, options: { ...COMMON, ...command.options }, strict: true, allowPositionals: false });
+    } catch (error) {
+      throw new UsageError(error.message);
     }
     // The options depend on the command, so parseArgs cannot type them.
     const o = /** @type {Record<string, any>} */ (parsed.values);
     if (o.help) {
-      stdout.write(`agent-review ${name}: ${cmd.summary}\nOptions: ${Object.keys(cmd.options).map((k) => `--${k}`).join(" ") || "(none)"}\n`);
+      stdout.write(`agent-review ${name}: ${command.summary}\nOptions: ${Object.keys(command.options).map((k) => `--${k}`).join(" ") || "(none)"}\n`);
       return 0;
     }
     const cwd = o.cwd ?? process.cwd();
     let gitCache;
     const h = {
-      root: () => o.state ?? cliStateRoot(env),
+      root: () => o.state ?? cliStateRoot(environment),
       git: () => (gitCache ??= gitAdapter(cwd)),
-      head: (ref) => (/^[0-9a-f]{40}$/.test(ref) ? ref : h.git().resolveCommit(ref)),
+      head: (reference) => (/^[0-9a-f]{40}$/.test(reference) ? reference : h.git().resolveCommit(reference)),
       actor: () => {
-        const a = o.actor ?? env.AGENT_REVIEW_ACTOR;
+        const a = o.actor ?? environment.AGENT_REVIEW_ACTOR;
         if (!a) throw new UsageError("--actor is required: human:<name> or agent:<runtime> (or set AGENT_REVIEW_ACTOR)");
         return a;
       },
@@ -356,12 +401,12 @@ export function main(argv, { env = process.env, stdout = process.stdout, stderr 
       // as origin/main), else main.
       target: (flag) => flag ?? h.git().defaultTarget() ?? "main",
       review: () => {
-        if (cmd.noRef) throw new Error("internal: command has no review");
-        const ref = { repo: need(o, "repo"), key: need(o, "key") };
-        const review = openReview(h.root(), ref);
+        if (command.noRef) throw new Error("internal: command has no review");
+        const reference = { repo: need(o, "repo"), key: need(o, "key") };
+        const review = openReview(h.root(), reference);
         // A v1 ledger is imported on first read, while the review has no
         // events of its own. The v1 file is never changed.
-        if (review.log.read().seq === 0) importLegacyV1(review.log, ref, legacyV1Path(h.root(), ref));
+        if (review.log.read().seq === 0) importLegacyV1(review.log, reference, legacyV1Path(h.root(), reference));
         return review;
       },
       // Facts for eligibility: from a file, or fresh from GitHub plus the
@@ -380,18 +425,18 @@ export function main(argv, { env = process.env, stdout = process.stdout, stderr 
           // The same ref the review was bound to, so the merge base and policy
           // are computed the same way; eligibility checks it against the host.
           local = localFacts({ git, round, targetRef: o.target ?? round.binding.target.ref, head: host.head });
-        } catch (e) {
-          throw new UsageError(`${e.message}. Fetch the pull request first: git fetch origin pull/${o.pr}/head`);
+        } catch (error) {
+          throw new UsageError(`${error.message}. Fetch the pull request first: git fetch origin pull/${o.pr}/head`);
         }
         return { ...host, source: "github", localTarget: local.target, mergeBase: local.mergeBase, policyDigest: local.policyDigest, dependencyChanges: npmDependencyChanges(git, local.mergeBase, host.head) };
       },
     };
     if (o.json && o.text) throw new UsageError("use --json or --text, not both");
-    textOut = o.text || (!o.json && Boolean(stdout.isTTY));
-    const result = cmd.run(o, h);
+    isTextOut = o.text || (!o.json && Boolean(stdout.isTTY));
+    const result = command.run(o, h);
     const mutation = result && typeof result === "object" && "state" in result && "changed" in result;
     const out = mutation ? { changed: result.changed, next: next(result.state) } : result;
-    if (textOut) {
+    if (isTextOut) {
       const text = mutation ? `${result.changed ? "recorded" : "no change (already recorded)"}\n${renderNext(out.next)}`
         : name === "review next" ? renderNext(out)
         : name === "inbox" ? renderInbox(out)
@@ -402,22 +447,22 @@ export function main(argv, { env = process.env, stdout = process.stdout, stderr 
         : JSON.stringify(out, null, 2);
       stdout.write(`${text}\n`);
     } else stdout.write(`${JSON.stringify(out, null, 2)}\n`);
-    const failure = cmd.failure?.(out);
+    const failure = command.failure?.(out);
     if (failure) {
-      stderr.write(textOut ? `${renderError(failure)}\n` : `${JSON.stringify({ error: failure }, null, 2)}\n`);
+      stderr.write(isTextOut ? `${renderError(failure)}\n` : `${JSON.stringify({ error: failure }, null, 2)}\n`);
       return 1;
     }
     return 0;
-  } catch (e) {
-    if (e instanceof UsageError) {
-      stderr.write(`agent-review ${name}: ${e.message}\n`);
+  } catch (error) {
+    if (error instanceof UsageError) {
+      stderr.write(`agent-review ${name}: ${error.message}\n`);
       return 2;
     }
-    if (e.code && /^(workflow|policy|store)\//.test(e.code)) {
-      stderr.write(textOut ? `${renderError(e)}\n` : `${JSON.stringify({ error: { code: e.code, message: e.message.split("\n")[0], reasons: e.reasons ?? e.errors ?? [] } }, null, 2)}\n`);
+    if (error.code && /^(workflow|policy|store)\//.test(error.code)) {
+      stderr.write(isTextOut ? `${renderError(error)}\n` : `${JSON.stringify({ error: { code: error.code, message: error.message.split("\n", 1)[0], reasons: error.reasons ?? error.errors ?? [] } }, null, 2)}\n`);
       return 1;
     }
-    stderr.write(`agent-review ${name}: ${e.message}\n`);
+    stderr.write(`agent-review ${name}: ${error.message}\n`);
     return 1;
   }
 }

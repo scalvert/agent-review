@@ -35,24 +35,59 @@ const RULES = {
   // actions.merge.rules has no entry: rules come only from the trusted policy.
 };
 
-function leaves(obj, prefix = "") {
-  return Object.entries(obj).flatMap(([k, v]) => {
+/**
+ * Every setting in a nested settings object, by dotted path. A list is one
+ * setting, not a section.
+ * @param {any} object The settings.
+ * @param {string} [prefix] The path of the section they sit in.
+ * @returns {[string, any][]} Each setting's dotted path and value.
+ */
+function leaves(object, prefix = "") {
+  return Object.entries(object).flatMap(([k, v]) => {
     const path = prefix ? `${prefix}.${k}` : k;
     return v !== null && typeof v === "object" && !Array.isArray(v) ? leaves(v, path) : [[path, v]];
   });
 }
 
-const get = (obj, path) => path.split(".").reduce((o, k) => o?.[k], obj);
-function set(obj, path, value) {
-  const keys = path.split(".");
-  keys.slice(0, -1).reduce((o, k) => (o[k] ??= {}), obj)[keys.at(-1)] = value;
+/**
+ * Reads a setting by dotted path.
+ * @param {any} object The policy.
+ * @param {string} path A dotted path, such as review.minDepth.
+ * @returns {any} The value, or undefined when a section on the way is missing.
+ */
+function get(object, path) {
+  let at = object;
+  for (const k of path.split(".")) at = at?.[k];
+  return at;
 }
 
+/**
+ * Writes a setting by dotted path, creating sections on the way.
+ * @param {any} object The policy, changed in place.
+ * @param {string} path A dotted path, such as review.minDepth.
+ * @param {any} value The new value.
+ */
+function set(object, path, value) {
+  const keys = path.split(".");
+  const sections = keys.slice(0, -1);
+  let at = object;
+  for (const k of sections) at = at[k] ??= {};
+  at[/** @type {string} */ (keys.at(-1))] = value;
+}
+
+/**
+ * Applies per-run overrides on top of the trusted policy, refusing any that
+ * would weaken it.
+ * @param {any} resolved The resolved trusted policy.
+ * @param {any} overrides Settings in the policy file's shape.
+ * @param {{ source?: string }} [options] What the overrides came from, for messages and provenance.
+ * @returns {any} The resolved policy with the overrides applied and listed.
+ */
 export function applyOverrides(resolved, overrides, { source = "flags" } = {}) {
   if (!overrides || Object.keys(overrides).length === 0) return { ...resolved, overrides: [] };
   if ("version" in overrides) throw new PolicyError(INVALID, `${source}: overrides cannot set version`);
-  const errors = validateV1(overrides).map((e) => ({ ...e, path: e.path === "(root)" ? source : e.path }));
-  if (errors.length) throw new PolicyError(INVALID, `${source}: invalid overrides`, errors);
+  const errors = validateV1(overrides).map((problem) => ({ ...problem, path: problem.path === "(root)" ? source : problem.path }));
+  if (errors.length > 0) throw new PolicyError(INVALID, `${source}: invalid overrides`, errors);
 
   const policy = structuredClone(resolved.policy);
   const applied = [];
@@ -66,10 +101,7 @@ export function applyOverrides(resolved, overrides, { source = "flags" } = {}) {
     }
     let after = value;
     if (rule.kind === "addOnly") after = [...before, ...value.filter((v) => !before.includes(v))];
-    else if (rule.kind === "atLeast" && rule.rank(value) < rule.rank(before)) {
-      weakening.push({ path, message: `cannot go from ${JSON.stringify(before)} to ${JSON.stringify(value)}: an override may only make the review stricter` });
-      continue;
-    } else if (rule.kind === "atMost" && rule.rank(value) > rule.rank(before)) {
+    else if ((rule.kind === "atLeast" && rule.rank(value) < rule.rank(before)) || (rule.kind === "atMost" && rule.rank(value) > rule.rank(before))) {
       weakening.push({ path, message: `cannot go from ${JSON.stringify(before)} to ${JSON.stringify(value)}: an override may only make the review stricter` });
       continue;
     }
@@ -78,6 +110,6 @@ export function applyOverrides(resolved, overrides, { source = "flags" } = {}) {
       applied.push({ path, from: before, to: after, source });
     }
   }
-  if (weakening.length) throw new PolicyError(WEAKENING, `${source}: these overrides would weaken the trusted policy, so none were applied`, weakening);
+  if (weakening.length > 0) throw new PolicyError(WEAKENING, `${source}: these overrides would weaken the trusted policy, so none were applied`, weakening);
   return { ...resolved, policy, effectiveDigest: digestOf(policy), overrides: applied };
 }

@@ -3,6 +3,12 @@
 // that does not parse) is "other", which no rule treats as a patch.
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)$/;
 
+/**
+ * Classifies a version change.
+ * @param {unknown} from The version before.
+ * @param {unknown} to The version after.
+ * @returns {"patch" | "minor" | "major" | "none" | "other"} How the version moved.
+ */
 export function versionChange(from, to) {
   const a = VERSION.exec(String(from ?? ""));
   const b = VERSION.exec(String(to ?? ""));

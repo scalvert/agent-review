@@ -8,7 +8,8 @@ const log = openLog(root, { repo, key }, { lock: timeoutMs ? { timeoutMs: Number
 try {
   const r = log.append([{ type: "test.wrote", actor: `agent:writer-${n}`, data: { n: Number(n) } }]);
   process.stdout.write(JSON.stringify(r));
-} catch (e) {
-  process.stderr.write(JSON.stringify({ code: e.code, message: e.message }));
-  process.exit(1);
+} catch (error) {
+  process.stderr.write(JSON.stringify({ code: error.code, message: error.message }));
+  // Nothing runs after this, so the process exits with this code.
+  process.exitCode = 1;
 }

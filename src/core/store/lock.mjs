@@ -29,17 +29,28 @@ export const DEFAULT_STALE_MS = 30_000;
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-// Whether a process with this PID is running on this machine.
+/**
+ * Whether a process with this PID is running on this machine.
+ * @param {any} pid The process ID.
+ * @returns {boolean} True when the process exists, even if it belongs to another user.
+ */
 export function alive(pid) {
+  // eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly treat a huge PID read from a lock file differently
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
-  } catch (e) {
-    return e.code === "EPERM";
+  } catch (error) {
+    return error.code === "EPERM";
   }
 }
 
+/**
+ * Reads a lock file.
+ * @param {string} path The lock file.
+ * @returns {{ text: string, mtimeMs: number } | null} Its content and when it
+ * last changed, or null when it cannot be read.
+ */
 function readLock(path) {
   try {
     return { text: readFileSync(path, "utf8"), mtimeMs: statSync(path).mtimeMs };
@@ -48,6 +59,13 @@ function readLock(path) {
   }
 }
 
+/**
+ * Whether a lock was left behind: its process is gone, or it has no readable
+ * PID and is older than staleMs.
+ * @param {{ text: string, mtimeMs: number }} lock The lock, from readLock.
+ * @param {number} staleMs How old a lock with no readable PID must be.
+ * @returns {boolean} True when the lock may be reclaimed.
+ */
 function isStale({ text, mtimeMs }, staleMs) {
   let pid;
   try {
@@ -58,6 +76,12 @@ function isStale({ text, mtimeMs }, staleMs) {
   return !alive(pid);
 }
 
+/**
+ * Creates a lock file, failing if it exists.
+ * @param {string} path The lock file.
+ * @param {string} token What to write in it.
+ * @returns {boolean} True when this call created it.
+ */
 function create(path, token) {
   try {
     const fd = openSync(path, "wx");
@@ -67,15 +91,19 @@ function create(path, token) {
       closeSync(fd);
     }
     return true;
-  } catch (e) {
-    if (e.code !== "EEXIST") throw e;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
     return false;
   }
 }
 
 const newToken = () => JSON.stringify({ pid: process.pid, token: randomBytes(8).toString("hex"), at: new Date().toISOString() });
 
-// Remove the lock at path if it is stale, holding the breaker while doing it.
+/**
+ * Removes the lock at path if it is stale, holding the breaker while doing it.
+ * @param {string} path The lock file.
+ * @param {number} staleMs How old a lock with no readable PID must be.
+ */
 function reclaim(path, staleMs) {
   const breaker = `${path}.break`;
   const token = newToken();
@@ -84,7 +112,9 @@ function reclaim(path, staleMs) {
     if (b && isStale(b, staleMs)) {
       try {
         unlinkSync(breaker);
-      } catch {}
+      } catch {
+        // Another waiter removed it first.
+      }
     }
     return;
   }
@@ -93,17 +123,28 @@ function reclaim(path, staleMs) {
     if (held && isStale(held, staleMs)) {
       try {
         unlinkSync(path);
-      } catch {}
+      } catch {
+        // Already gone: nothing to reclaim.
+      }
     }
   } finally {
     if (readLock(breaker)?.text === token) {
       try {
         unlinkSync(breaker);
-      } catch {}
+      } catch {
+        // Already gone: nothing to release.
+      }
     }
   }
 }
 
+/**
+ * Takes the lock at path, waiting up to timeoutMs.
+ * @param {string} path The lock file.
+ * @param {{ timeoutMs?: number, staleMs?: number }} [options] How long to wait, and how
+ * old a lock with no readable PID must be before it is reclaimed.
+ * @returns {string} The token that proves this writer holds the lock.
+ */
 export function acquire(path, { timeoutMs = DEFAULT_TIMEOUT_MS, staleMs = DEFAULT_STALE_MS } = {}) {
   const token = newToken();
   const deadline = Date.now() + timeoutMs;
@@ -123,17 +164,32 @@ export function acquire(path, { timeoutMs = DEFAULT_TIMEOUT_MS, staleMs = DEFAUL
   }
 }
 
+/**
+ * Releases the lock, if this token still holds it.
+ * @param {string} path The lock file.
+ * @param {string} token The token acquire returned.
+ */
 export function release(path, token) {
   if (readLock(path)?.text !== token) return;
   try {
     unlinkSync(path);
-  } catch {}
+  } catch {
+    // Already gone: nothing to release.
+  }
 }
 
-export function withLock(path, fn, options) {
+/**
+ * Runs a function while holding the lock, and releases it afterwards.
+ * @template T
+ * @param {string} path The lock file.
+ * @param {() => T} run The work to do under the lock.
+ * @param {{ timeoutMs?: number, staleMs?: number }} [options] As for acquire.
+ * @returns {T} What run returns.
+ */
+export function withLock(path, run, options) {
   const token = acquire(path, options);
   try {
-    return fn();
+    return run();
   } finally {
     release(path, token);
   }

@@ -5,15 +5,29 @@
 import { applyOverrides } from "../policy/overrides.mjs";
 import { trustedPolicy } from "../policy/trust.mjs";
 
+/**
+ * The overrides a round started with, as a nested policy object.
+ * @param {any} round A review round.
+ * @returns {Record<string, any>} The overrides, keyed like the policy.
+ */
 function overridesOf(round) {
   const out = {};
-  for (const { path, to } of round.policy.overrides ?? []) {
+  const overrides = round.policy.overrides ?? [];
+  for (const { path, to } of overrides) {
     const keys = path.split(".");
-    keys.slice(0, -1).reduce((o, k) => (o[k] ??= {}), out)[keys.at(-1)] = to;
+    const last = keys.pop();
+    let parent = out;
+    for (const k of keys) parent = parent[k] ??= {};
+    parent[last] = to;
   }
   return out;
 }
 
+/**
+ * Reads the eligibility facts that come from the local repository.
+ * @param {{ git: any, round: any, targetRef: string, head: string }} input A git adapter, the round, the target ref and the head.
+ * @returns {{ target: any, head: string, mergeBase: string, policyDigest: string }} The target, head, merge base and trusted policy digest.
+ */
 export function localFacts({ git, round, targetRef, head }) {
   const tp = trustedPolicy({ git, targetRef, head });
   const resolved = applyOverrides(tp.trusted, overridesOf(round), { source: "round overrides" });

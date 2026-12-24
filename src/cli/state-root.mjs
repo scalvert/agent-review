@@ -13,14 +13,20 @@
 // locations; this is the command line's compatibility layer.
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 
-export function cliStateRoot(env = process.env, home = homedir()) {
-  const explicit = env.AGENT_REVIEWS_STATE_DIR || env.SCALVERT_STATE_DIR;
+/**
+ * The state root the command line uses.
+ * @param {Record<string, string | undefined>} [environment] The environment variables.
+ * @param {string} [home] The home directory.
+ * @returns {string} The state root.
+ */
+export function cliStateRoot(environment = process.env, home = homedir()) {
+  const explicit = environment.AGENT_REVIEWS_STATE_DIR || environment.SCALVERT_STATE_DIR;
   if (explicit) return explicit;
-  const current = join(env.XDG_STATE_HOME || join(home, ".local", "state"), "agent-reviews");
-  const legacy = join(home, ".local", "state", "scalvert");
-  const hasReviews = (root) => existsSync(join(root, "reviews")) || existsSync(join(root, "v2"));
-  if (!hasReviews(current) && existsSync(join(legacy, "reviews"))) return legacy;
+  const current = path.join(environment.XDG_STATE_HOME || path.join(home, ".local", "state"), "agent-reviews");
+  const legacy = path.join(home, ".local", "state", "scalvert");
+  const hasReviews = (root) => existsSync(path.join(root, "reviews")) || existsSync(path.join(root, "v2"));
+  if (!hasReviews(current) && existsSync(path.join(legacy, "reviews"))) return legacy;
   return current;
 }

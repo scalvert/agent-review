@@ -27,6 +27,12 @@ export const HOST_COMMITTER = "web-flow";
 const block = (code, message, extra = {}) => ({ effect: BLOCKED, code, message, ...extra });
 const escalate = (code, message, extra = {}) => ({ effect: ESCALATE, code, message, ...extra });
 
+/**
+ * Why a merge rule does not match the change.
+ * @param {any} rule A merge rule from the policy.
+ * @param {{ facts: any, classification: any }} context The host's facts and the change's classification.
+ * @returns {string[]} One message per unmet condition; empty when the rule matches.
+ */
 function ruleReasons(rule, { facts, classification }) {
   const out = [];
   const r = { requireVerifiedCommits: true, dependencies: null, minApprovals: 0, ...rule };
@@ -69,6 +75,11 @@ function ruleReasons(rule, { facts, classification }) {
   return out;
 }
 
+/**
+ * Decides whether the review's change may merge.
+ * @param {{ state: any, facts: any }} input The review state and the facts observed from the host.
+ * @returns {{ outcome: string, reasons: any[], provenance: any }} The outcome, every reason for it, and the inputs it was decided on.
+ */
 export function evaluateEligibility({ state, facts }) {
   const reasons = [];
   const r = activeRound(state);
@@ -116,7 +127,7 @@ export function evaluateEligibility({ state, facts }) {
   const policy = r.policy.resolved;
   // A round stores the policy as resolved when it started. Rounds from older
   // builds lack newer merge settings; fill them with the safe defaults.
-  const merge = { enabled: false, disqualifying: ["blocker", "should-fix"], rules: [], ...(policy.actions?.merge ?? {}) };
+  const merge = { enabled: false, disqualifying: ["blocker", "should-fix"], rules: [], ...policy.actions?.merge };
   if (!merge.enabled) reasons.push(block("merge-disabled", "the policy does not enable merge eligibility (actions.merge.enabled)"));
 
   const open = state.escalations.filter((x) => x.round === r.round && x.status === "open");
@@ -124,7 +135,8 @@ export function evaluateEligibility({ state, facts }) {
   for (const x of open) reasons.push(escalate("escalation-open", `${x.id} is open: ${x.message}`, { escalation: x.id }));
   // A rejected dispute about a finding means the finding is not a problem;
   // it does not block. Any other rejected escalation does.
-  for (const x of state.escalations.filter((y) => y.round === r.round && y.status === "rejected" && !y.finding)) {
+  for (const x of state.escalations) {
+    if (x.round !== r.round || x.status !== "rejected" || x.finding) continue;
     reasons.push(block("escalation-rejected", `${x.id} was rejected by ${x.resolution.actor}: ${x.resolution.reason}`, { escalation: x.id }));
   }
 
@@ -148,10 +160,11 @@ export function evaluateEligibility({ state, facts }) {
 
   // Classification is evidence. Missing, uncertain or sensitive goes to a person.
   const c = r.classification;
-  if (!c) reasons.push(escalate("unclassified", "the change has not been classified"));
-  else {
+  if (c) {
     if (c.probability < policy.thresholds.classify) reasons.push(escalate("uncertain-classification", `classified ${c.category} with probability ${c.probability}, below ${policy.thresholds.classify}`));
     if (policy.escalation.categories.includes(c.category)) reasons.push(escalate("escalation-category", `the change is classified ${c.category}, which goes to a person`));
+  } else {
+    reasons.push(escalate("unclassified", "the change has not been classified"));
   }
 
   // Required checks for the exact head, and branch protection.
@@ -159,7 +172,7 @@ export function evaluateEligibility({ state, facts }) {
   if (facts.checks?.required == null) reasons.push(block("required-checks-unknown", "the required checks are unknown, so they cannot be shown to pass"));
   else {
     for (const name of facts.checks.required) {
-      const run = runs.filter((x) => x.name === name).at(-1);
+      const run = runs.findLast((x) => x.name === name);
       if (!run) reasons.push(block("check-missing", `required check ${name} has not run on ${String(facts.head).slice(0, 12)}`));
       else if (run.status !== "completed" || run.conclusion !== "success") reasons.push(block("check-not-green", `required check ${name} is ${run.status}${run.conclusion ? `/${run.conclusion}` : ""}`));
     }
@@ -171,11 +184,11 @@ export function evaluateEligibility({ state, facts }) {
   // A rule must match. Without one, the change merges by hand.
   // Without a classification no rule can match, but the right outcome is
   // to classify the change, so it escalates rather than blocks.
-  if (merge.enabled && c) {
+  if (c && merge.enabled) {
     const misses = [];
     const hit = merge.rules.find((rule) => {
       const why = ruleReasons(rule, { facts, classification: c });
-      if (why.length) misses.push({ rule: rule.name, why });
+      if (why.length > 0) misses.push({ rule: rule.name, why });
       return why.length === 0;
     });
     if (hit) provenance.rule = hit.name;

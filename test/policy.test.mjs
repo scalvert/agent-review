@@ -17,12 +17,16 @@ import {
   v1Keys,
 } from "../src/index.mjs";
 
-const parse = (obj) => parsePolicy(JSON.stringify(obj));
-const fails = (code, paths) => (/** @type {any} */ e) => {
-  assert.equal(e.code, code, e.message);
-  if (paths) assert.deepEqual(e.errors.map((x) => x.path), paths);
+const parse = (object) => parsePolicy(JSON.stringify(object));
+const fails = (code, paths) => (/** @type {any} */ error) => {
+  assert.equal(error.code, code, error.message);
+  if (paths) assert.deepEqual(error.errors.map((x) => x.path), paths);
   return true;
 };
+// A policy with these review settings, resolved.
+const policyWith = (review) => parse({ version: 1, review }).policy;
+// The paths that match any of the globs.
+const hit = (paths, globs) => matchPaths(paths, globs).map((m) => m.path);
 
 test("a minimal policy is version 1 with every default filled in", () => {
   const p = parse({ version: 1 });
@@ -84,8 +88,8 @@ test("fail closed: every invalid setting is reported, with its path", () => {
 });
 
 test("turning merge eligibility on needs at least one rule", () => {
-  assert.throws(() => parse({ version: 1, actions: { merge: { enabled: true } } }), (/** @type {any} */ e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules" && /is required/.test(e.errors[0].message));
-  assert.throws(() => parse({ version: 1, actions: { merge: { rules: [{ name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }, { name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }] } } }), (/** @type {any} */ e) => e.errors[0].path === "actions.merge.rules[1].name");
+  assert.throws(() => parse({ version: 1, actions: { merge: { enabled: true } } }), (/** @type {any} */ error) => error.code === POLICY_INVALID && error.errors[0].path === "actions.merge.rules" && /is required/.test(error.errors[0].message));
+  assert.throws(() => parse({ version: 1, actions: { merge: { rules: [{ name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }, { name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }] } } }), (/** @type {any} */ error) => error.errors[0].path === "actions.merge.rules[1].name");
 });
 
 test("the old unversioned file reads as version 1, with a warning that says how to update it", () => {
@@ -138,22 +142,20 @@ test("overrides may only tighten; each weakening is named and none is applied", 
 });
 
 test("depth: flag, then policy default, then user default, then the suggestion; floors only raise", () => {
-  const p = (review) => parse({ version: 1, review }).policy;
-  assert.deepEqual(resolveDepth(p({}), { suggested: "quick" }), { depth: "quick", chosen: "quick", source: "suggested from the diff", raisedBy: [] });
-  assert.equal(resolveDepth(p({}), { user: "deep", suggested: "quick" }).source, "user default");
-  assert.equal(resolveDepth(p({ defaultDepth: "standard" }), { user: "deep" }).depth, "standard", "the repo's default beats the user's");
-  assert.equal(resolveDepth(p({ defaultDepth: "deep" }), { flag: "quick" }).depth, "quick", "a flag beats a default");
-  const floored = resolveDepth(p({ minDepth: "standard" }), { flag: "quick" });
+  assert.deepEqual(resolveDepth(policyWith({}), { suggested: "quick" }), { depth: "quick", chosen: "quick", source: "suggested from the diff", raisedBy: [] });
+  assert.equal(resolveDepth(policyWith({}), { user: "deep", suggested: "quick" }).source, "user default");
+  assert.equal(resolveDepth(policyWith({ defaultDepth: "standard" }), { user: "deep" }).depth, "standard", "the repo's default beats the user's");
+  assert.equal(resolveDepth(policyWith({ defaultDepth: "deep" }), { flag: "quick" }).depth, "quick", "a flag beats a default");
+  const floored = resolveDepth(policyWith({ minDepth: "standard" }), { flag: "quick" });
   assert.equal(floored.depth, "standard");
   assert.deepEqual(floored.raisedBy, [{ rule: "review.minDepth", from: "quick", to: "standard" }]);
-  const deep = resolveDepth(p({ deepPaths: ["src/auth/**"] }), { flag: "quick", changedPaths: ["README.md", "src/auth/café.js"] });
+  const deep = resolveDepth(policyWith({ deepPaths: ["src/auth/**"] }), { flag: "quick", changedPaths: ["README.md", "src/auth/café.js"] });
   assert.equal(deep.depth, "deep");
   assert.deepEqual(deep.raisedBy.at(-1), { rule: "review.deepPaths", from: "quick", to: "deep", path: "src/auth/café.js", glob: "src/auth/**" });
-  assert.throws(() => resolveDepth(p({}), { flag: "max" }), fails(POLICY_INVALID));
+  assert.throws(() => resolveDepth(policyWith({}), { flag: "max" }), fails(POLICY_INVALID));
 });
 
 test("globs: ** crosses folders, * and ? stay within one", () => {
-  const hit = (paths, globs) => matchPaths(paths, globs).map((m) => m.path);
   assert.deepEqual(hit(["a.js", "src/a.js", "src/x/a.js"], ["src/**"]), ["src/a.js", "src/x/a.js"]);
   assert.deepEqual(hit(["a.js", "src/a.js", "src/x/a.js"], ["**/a.js"]), ["a.js", "src/a.js", "src/x/a.js"]);
   assert.deepEqual(hit(["src/a.js", "src/x/a.js"], ["src/*.js"]), ["src/a.js"]);

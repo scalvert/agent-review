@@ -1,7 +1,7 @@
 // The git adapter: the core's git interface, backed by the git command.
 import { execFileSync } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import path from "node:path";
 
 // Why a git repository inside a work directory must be kept, as reasons for
 // gc: uncommitted or untracked files, commits on no remote, or stashes. An
@@ -10,8 +10,13 @@ import { join } from "node:path";
 // --no-optional-locks stops git status from refreshing the index on disk:
 // that write would count as new activity in the directory, so checking it
 // would reset its idle time and make gc see it as changed.
-export function repoWorkState(dir) {
-  const git = (args) => execFileSync("git", ["--no-optional-locks", "-C", dir, ...args], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
+/**
+ * Why gc must keep a git repository in a work directory.
+ * @param {string} directory The repository's directory.
+ * @returns {{ code: string, message: string }[]} The reasons to keep it; empty when nothing would be lost.
+ */
+export function repoWorkState(directory) {
+  const git = (gitArguments) => execFileSync("git", ["--no-optional-locks", "-C", directory, ...gitArguments], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
   const reasons = [];
   try {
     const changed = git(["status", "--porcelain", "--untracked-files=normal"]).split("\n").filter(Boolean).length;
@@ -27,28 +32,36 @@ export function repoWorkState(dir) {
       // no remote has would be lost. A linked worktree (.git is a file)
       // leaves its branches in the main repository, so only commits that
       // nothing but its HEAD reaches would be lost.
-      const linked = lstatSync(join(dir, ".git")).isFile();
+      const linked = lstatSync(path.join(directory, ".git")).isFile();
       const range = linked ? ["HEAD", "--not", "--remotes", "--branches"] : ["HEAD", "--branches", "--not", "--remotes"];
       const unpushed = Number(git(["rev-list", "--count", ...range]).trim());
       if (unpushed) reasons.push({ code: "git-unpushed", message: `${unpushed} ${unpushed === 1 ? "commit" : "commits"} on no remote${linked ? " or branch" : ""}` });
     }
     const stashes = git(["stash", "list"]).split("\n").filter(Boolean).length;
     if (stashes) reasons.push({ code: "git-stashed", message: `${stashes} ${stashes === 1 ? "stash" : "stashes"}` });
-  } catch (e) {
-    return [{ code: "git-unreadable", message: `git cannot read it (${String(e.stderr ?? e.message).trim().split("\n")[0]})` }];
+  } catch (error) {
+    return [{ code: "git-unreadable", message: `git cannot read it (${String(error.stderr ?? error.message).trim().split("\n", 1)[0]})` }];
   }
   return reasons;
 }
 
+// git peels a revision to the commit it names with this suffix.
+const PEEL_TO_COMMIT = "^{commit}";
+
+/**
+ * The core's git interface for the repository at cwd.
+ * @param {string} cwd The repository's directory.
+ * @returns {any} The adapter: resolveCommit, readFile, defaultTarget, mergeBase and changedPaths.
+ */
 export function gitAdapter(cwd) {
-  const git = (args) => execFileSync("git", ["-C", cwd, ...args], { maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
-  const text = (args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const git = (gitArguments) => execFileSync("git", ["-C", cwd, ...gitArguments], { maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const text = (gitArguments) => execFileSync("git", ["-C", cwd, ...gitArguments], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
   return {
-    resolveCommit(ref) {
+    resolveCommit(reference) {
       try {
-        return text(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
+        return text(["rev-parse", "--verify", "--end-of-options", `${reference}${PEEL_TO_COMMIT}`]).trim();
       } catch {
-        throw new Error(`git: ${JSON.stringify(ref)} is not a commit in ${cwd}`);
+        throw new Error(`git: ${JSON.stringify(reference)} is not a commit in ${cwd}`);
       }
     },
     readFile(commit, path) {

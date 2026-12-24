@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 import {
   BLOCKED,
   ELIGIBLE,
@@ -31,9 +31,12 @@ const REF = { repo: "acme/widgets", key: "9" };
 const BOT = "dependabot[bot]";
 const A = "agent:test";
 
-// A completed, deps-patch review of a lockfile bump, and the facts that make
-// it eligible.
-/** @param {{ policy?: any, finding?: any, classify?: { category: string, probability: number } | null }} [options] */
+/**
+ * A completed, deps-patch review of a lockfile bump, and the facts that make
+ * it eligible.
+ * @param {{ policy?: any, finding?: any, classify?: { category: string, probability: number } | null }} [options] The policy, a finding to record, and the classification (null for none).
+ * @returns {{ repo: any, review: any, state: any, facts: any, head: string }} The repository, the review and its state, the facts, and the head.
+ */
 function eligibleCase({ policy = POLICY, finding = null, classify = { category: "deps-patch", probability: 0.95 } } = {}) {
   const repo = gitRepo(policy);
   repo.git("checkout", "-q", "main");
@@ -75,18 +78,19 @@ function eligibleCase({ policy = POLICY, finding = null, classify = { category: 
   return { repo, review, state, facts, head };
 }
 
-const codes = (e) => e.reasons.map((r) => r.code);
+const codes = (decision) => decision.reasons.map((r) => r.code);
+const codesFor = (state, facts) => codes(evaluateEligibility({ state, facts }));
 const with_ = (facts, patch) => ({ ...structuredClone(facts), ...patch });
 
 test("a trusted Dependabot patch bump with green checks is eligible, with provenance", () => {
   const { state, facts, head } = eligibleCase();
-  const e = evaluateEligibility({ state, facts });
-  assert.equal(e.outcome, ELIGIBLE, JSON.stringify(e.reasons));
-  assert.deepEqual(e.reasons, []);
-  assert.equal(e.provenance.rule, "dependabot-npm-patch");
-  assert.equal(e.provenance.observed.head, head);
-  assert.equal(e.provenance.binding.head, head);
-  assert.match(e.provenance.factsDigest, /^sha256:/);
+  const decision = evaluateEligibility({ state, facts });
+  assert.equal(decision.outcome, ELIGIBLE, JSON.stringify(decision.reasons));
+  assert.deepEqual(decision.reasons, []);
+  assert.equal(decision.provenance.rule, "dependabot-npm-patch");
+  assert.equal(decision.provenance.observed.head, head);
+  assert.equal(decision.provenance.binding.head, head);
+  assert.match(decision.provenance.factsDigest, /^sha256:/);
   assert.deepEqual(facts.dependencyChanges?.map((d) => [d.name, d.from, d.to, d.change]), [
     ["lodash", "4.17.20", "4.17.21", "changed"],
     ["lodash", "4.17.20", "4.17.21", "changed"],
@@ -131,9 +135,9 @@ test("checks must be green for the exact head; unknown required checks or protec
   assert.deepEqual(codes(pending), ["check-not-green"]);
   const optionalRed = evaluateEligibility({ state, facts: with_(facts, { checks: { required: ["test"], runs: [...facts.checks.runs, { name: "lint", headSha: head, status: "completed", conclusion: "failure" }] } }) });
   assert.deepEqual(codes(optionalRed), ["check-failed"], "any failing check on the head blocks");
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { checks: { required: null, runs: facts.checks.runs } }) })), ["required-checks-unknown"]);
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { branchProtection: { known: false, satisfied: null } }) })), ["branch-protection-unknown"]);
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { branchProtection: { known: true, satisfied: false } }) })), ["branch-protection"]);
+  assert.deepEqual(codesFor(state, with_(facts, { checks: { required: null, runs: facts.checks.runs } })), ["required-checks-unknown"]);
+  assert.deepEqual(codesFor(state, with_(facts, { branchProtection: { known: false, satisfied: null } })), ["branch-protection-unknown"]);
+  assert.deepEqual(codesFor(state, with_(facts, { branchProtection: { known: true, satisfied: false } })), ["branch-protection"]);
   const approvals = evaluateEligibility({ state, facts: with_(facts, { approvals: { count: 0, required: 1 } }) });
   assert.match(approvals.reasons[0].rules[0].why[0], /0 approvals; 1 needed/);
 });
@@ -141,15 +145,15 @@ test("checks must be green for the exact head; unknown required checks or protec
 test("an unresolved disqualifying finding blocks; a cleared one does not; a judgment call goes to a person", () => {
   const f = { title: "lockfile pulls a typosquat", file: "package-lock.json", line: 1, precondition: "p", scenario: "s", evidence: "e" };
   const blocker = eligibleCase({ finding: { ...f, severity: "blocker" } });
-  const e = evaluateEligibility({ state: blocker.state, facts: blocker.facts });
-  assert.equal(e.outcome, BLOCKED);
-  assert.deepEqual(codes(e), ["disqualifying-finding"]);
+  const decision = evaluateEligibility({ state: blocker.state, facts: blocker.facts });
+  assert.equal(decision.outcome, BLOCKED);
+  assert.deepEqual(codes(decision), ["disqualifying-finding"]);
   // Clearing a blocker overrides an independent verification: people only.
-  assert.throws(() => blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: A }), (/** @type {any} */ e) => e.code === "workflow/forbidden");
+  assert.throws(() => blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: A }), (/** @type {any} */ error) => error.code === "workflow/forbidden");
   blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: "human:steve" });
   assert.equal(evaluateEligibility({ state: blocker.review.read(), facts: blocker.facts }).outcome, ELIGIBLE);
   blocker.review.dispose({ finding: 1, as: "accepted", actor: A });
-  assert.deepEqual(codes(evaluateEligibility({ state: blocker.review.read(), facts: blocker.facts })), ["disqualifying-finding"], "accepted means real and still there");
+  assert.deepEqual(codesFor(blocker.review.read(), blocker.facts), ["disqualifying-finding"], "accepted means real and still there");
 
   const nit = eligibleCase({ finding: { ...f, severity: "nit" } });
   assert.equal(evaluateEligibility({ state: nit.state, facts: nit.facts }).outcome, ELIGIBLE, "a nit is not disqualifying by default");
@@ -162,20 +166,22 @@ test("an unresolved disqualifying finding blocks; a cleared one does not; a judg
 
 test("a changed head, merge base or policy makes the review stale for merging", () => {
   const { repo, state, facts } = eligibleCase();
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { head: "a".repeat(40) }) })), ["head-changed", "check-missing"]);
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { mergeBase: "b".repeat(40) }) })), ["merge-base-changed"]);
+  const otherHead = "a".repeat(40);
+  const otherBase = "b".repeat(40);
+  assert.deepEqual(codesFor(state, with_(facts, { head: otherHead })), ["head-changed", "check-missing"]);
+  assert.deepEqual(codesFor(state, with_(facts, { mergeBase: otherBase })), ["merge-base-changed"]);
   repo.git("checkout", "-q", "main");
   repo.write("agent-review.json", JSON.stringify({ ...POLICY, thresholds: { classify: 0.99 } }));
   repo.commit("tighten");
   const now = localFacts({ git: repo.adapter, round: state.rounds[1], targetRef: "main", head: facts.head });
-  assert.deepEqual(codes(evaluateEligibility({ state, facts: with_(facts, { policyDigest: now.policyDigest }) })), ["policy-changed"]);
+  assert.deepEqual(codesFor(state, with_(facts, { policyDigest: now.policyDigest })), ["policy-changed"]);
 });
 
 test("missing or uncertain classification, or a sensitive category, goes to a person", () => {
   const none = eligibleCase({ classify: null });
-  const e = evaluateEligibility({ state: none.state, facts: none.facts });
-  assert.equal(e.outcome, ESCALATE, "the fix is to classify it, so a person or agent is asked, not told to merge by hand");
-  assert.deepEqual(codes(e), ["unclassified"]);
+  const decision = evaluateEligibility({ state: none.state, facts: none.facts });
+  assert.equal(decision.outcome, ESCALATE, "the fix is to classify it, so a person or agent is asked, not told to merge by hand");
+  assert.deepEqual(codes(decision), ["unclassified"]);
   const unsure = eligibleCase({ classify: { category: "deps-patch", probability: 0.6 } });
   const u = evaluateEligibility({ state: unsure.state, facts: unsure.facts });
   assert.equal(u.outcome, ESCALATE);
@@ -190,10 +196,10 @@ test("without merge enabled, nothing is eligible", () => {
 });
 
 test("missing required merge configuration is rejected", () => {
-  assert.throws(() => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true } } })), (/** @type {any} */ e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules");
+  assert.throws(() => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true } } })), (/** @type {any} */ error) => error.code === POLICY_INVALID && error.errors[0].path === "actions.merge.rules");
   assert.throws(
     () => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true, rules: [{ name: "r", categories: [], authors: ["x"] }] } } })),
-    (/** @type {any} */ e) => e.code === POLICY_INVALID && JSON.stringify(e.errors.map((x) => x.path)) === JSON.stringify(["actions.merge.rules[0].categories", "actions.merge.rules[0].paths"]),
+    (/** @type {any} */ error) => error.code === POLICY_INVALID && JSON.stringify(error.errors.map((x) => x.path)) === JSON.stringify(["actions.merge.rules[0].categories", "actions.merge.rules[0].paths"]),
   );
 });
 
@@ -204,7 +210,7 @@ test("dry run: eligible only if a fresh recheck matches; a head that moved in be
   assert.deepEqual(ok.result, { merged: false, dryRun: true, wouldMerge: { repo: REF.repo, number: 9, sha: head } });
   assert.equal(ok.simulated, false, "fetched facts are a real decision");
   const fromFile = with_(facts, { source: "file" });
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: fromFile }) }), (/** @type {any} */ e) => e.reasons.some((r) => /facts source changed/.test(r.message)), "a recheck from a file cannot stand in for fetched facts");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: fromFile }) }), (/** @type {any} */ error) => error.reasons.some((r) => /facts source changed/.test(r.message)), "a recheck from a file cannot stand in for fetched facts");
   const sim = evaluateEligibility({ state, facts: fromFile });
   assert.equal(sim.provenance.factsSource, "file");
   assert.equal(prepareMerge({ eligibility: sim, recheck: () => sim }).simulated, true);
@@ -212,25 +218,25 @@ test("dry run: eligible only if a fresh recheck matches; a head that moved in be
   const moved = with_(facts, { head: "c".repeat(40) });
   assert.throws(
     () => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: moved }), repo: REF.repo, number: 9 }),
-    (/** @type {any} */ e) => e.code === REFUSED && e.reasons.some((r) => r.code === "stale-eligibility" && /head/.test(r.message)) && e.reasons.some((r) => r.code === "no-longer-eligible"),
+    (/** @type {any} */ error) => error.code === REFUSED && error.reasons.some((r) => r.code === "stale-eligibility" && /head/.test(r.message)) && error.reasons.some((r) => r.code === "no-longer-eligible"),
   );
   const approved = with_(facts, { approvals: { count: 1, required: 0 } });
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: approved }), repo: REF.repo, number: 9 }), (/** @type {any} */ e) => e.reasons.some((r) => /approvals changed/.test(r.message)), "even a change that looks harmless needs a new decision");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: approved }), repo: REF.repo, number: 9 }), (/** @type {any} */ error) => error.reasons.some((r) => /approvals changed/.test(r.message)), "even a change that looks harmless needs a new decision");
   const blocked = evaluateEligibility({ state, facts: with_(facts, { branchProtection: { known: false } }) });
-  assert.throws(() => prepareMerge({ eligibility: blocked, recheck: () => blocked }), (/** @type {any} */ e) => e.reasons[0].code === "not-eligible");
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => eligibility, executor: { name: "real", merge: () => ({ merged: true }) } }), (/** @type {any} */ e) => e.reasons[0].code === "no-executor", "only dry runs are possible");
+  assert.throws(() => prepareMerge({ eligibility: blocked, recheck: () => blocked }), (/** @type {any} */ error) => error.reasons[0].code === "not-eligible");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => eligibility, executor: { name: "real", merge: () => ({ merged: true }) } }), (/** @type {any} */ error) => error.reasons[0].code === "no-executor", "only dry runs are possible");
   assert.equal(dryRunExecutor.dryRun, true);
 });
 
 test("the CLI: eligibility check and merge dry-run from facts files, with a recheck that catches a moved head", () => {
   const { review, facts, head } = eligibleCase();
-  const root = review.log.paths.dir.split("/v2/")[0];
-  const dir = mkdtempSync(join(tmpdir(), "facts-"));
-  const now = join(dir, "now.json");
-  const later = join(dir, "later.json");
+  const root = review.log.paths.dir.split("/v2/", 1)[0];
+  const directory = mkdtempSync(path.join(tmpdir(), "facts-"));
+  const now = path.join(directory, "now.json");
+  const later = path.join(directory, "later.json");
   writeFileSync(now, JSON.stringify(facts));
   writeFileSync(later, JSON.stringify({ ...facts, head: "c".repeat(40) }));
-  const cli = (...args) => spawnSync("node", [BIN, ...args, "--repo", REF.repo, "--key", REF.key, "--state", root], { encoding: "utf8" });
+  const cli = (...cliArguments) => spawnSync("node", [BIN, ...cliArguments, "--repo", REF.repo, "--key", REF.key, "--state", root], { encoding: "utf8" });
   const check = cli("eligibility", "check", "--facts", now, "--text");
   assert.equal(check.status, 0, check.stderr);
   assert.equal(check.stdout.trim(), "eligible (rule dependabot-npm-patch); simulated from file facts");
@@ -241,17 +247,23 @@ test("the CLI: eligibility check and merge dry-run from facts files, with a rech
   assert.equal(stale.status, 1);
   assert.ok(JSON.parse(stale.stderr).error.reasons.some((r) => r.code === "stale-eligibility"));
   const blocked = cli("eligibility", "check", "--facts", later, "--text");
-  assert.match(blocked.stdout, /^blocked; simulated from file facts\n  blocks: the head is now cccccccccccc/);
+  assert.match(blocked.stdout, /^blocked; simulated from file facts\n {2}blocks: the head is now cccccccccccc/);
   assert.equal(cli("eligibility", "check").status, 2, "facts are required: --pr or --facts");
 });
 
 test("a local target behind the host's tip blocks: the policy and merge base may be stale", () => {
   const { state, facts } = eligibleCase();
   const behind = with_(facts, { target: { ref: "main", commit: "9".repeat(40) }, localTarget: { ref: "main", commit: facts.target.commit } });
-  const e = evaluateEligibility({ state, facts: behind });
-  assert.deepEqual(codes(e), ["target-not-fetched"]);
-  assert.match(e.reasons[0].message, /fetch it, then start the review again/);
+  const decision = evaluateEligibility({ state, facts: behind });
+  assert.deepEqual(codes(decision), ["target-not-fetched"]);
+  assert.match(decision.reasons[0].message, /fetch it, then start the review again/);
 });
+
+// The eligibility reasons about finding 1, or about a rejected escalation.
+const findingCodes = (review) => {
+  const decision = evaluateEligibility({ state: review.read(), facts: { head: null } });
+  return decision.reasons.filter((r) => r.finding === 1 || r.code === "escalation-rejected").map((r) => r.code);
+};
 
 test("a disputed finding: rejecting it drops it; approving it makes it real, and a person can then clear it", () => {
   const f = { title: "lockfile pulls a typosquat", file: "package-lock.json", line: 1, precondition: "p", scenario: "s", evidence: "e" };
@@ -271,38 +283,40 @@ test("a disputed finding: rejecting it drops it; approving it makes it real, and
     d("finding-triage", "agent-fixable", "openai/gpt-5.5");
     review.classify({ category: "deps-patch", probability: 0.95, rationale: "r", classifier: { model: "openai/gpt-5.5" }, head: repo.head, actor: A });
     review.report({ actor: A });
-    const x = review.read().escalations.find((e) => e.code === "verifiers-disagree");
+    const x = review.read().escalations.find((escalation) => escalation.code === "verifiers-disagree");
     review.resolveEscalation({ id: x.id, decision, reason: "looked at it", actor: "human:steve" });
     return review;
   };
-  const finding = (e) => e.reasons.filter((r) => r.finding === 1 || r.code === "escalation-rejected").map((r) => r.code);
   const rejected = run("reject");
-  assert.deepEqual(finding(evaluateEligibility({ state: rejected.read(), facts: { head: null } })), [], "rejected: not a problem, and nothing blocks on it");
+  assert.deepEqual(findingCodes(rejected), [], "rejected: not a problem, and nothing blocks on it");
   const approved = run("approve");
-  assert.deepEqual(finding(evaluateEligibility({ state: approved.read(), facts: { head: null } })), ["disqualifying-finding"]);
+  assert.deepEqual(findingCodes(approved), ["disqualifying-finding"]);
   approved.dispose({ finding: 1, as: "not-worth-it", note: "pinned upstream", actor: "human:steve" });
-  assert.deepEqual(finding(evaluateEligibility({ state: approved.read(), facts: { head: null } })), []);
+  assert.deepEqual(findingCodes(approved), []);
 });
 
 test("once the change is classified, only a person can change its category", () => {
   const { review, head } = eligibleCase({ classify: { category: "security-sensitive", probability: 0.95 } });
   const cls = (category, actor) => review.classify({ category, probability: 0.99, rationale: "r", classifier: { model: "openai/gpt-5.5" }, head, actor });
-  assert.throws(() => cls("deps-patch", A), (/** @type {any} */ e) => e.code === "workflow/forbidden");
+  assert.throws(() => cls("deps-patch", A), (/** @type {any} */ error) => error.code === "workflow/forbidden");
   assert.equal(review.read().rounds[1].classification.category, "security-sensitive");
   cls("deps-patch", "human:steve");
   assert.equal(review.read().rounds[1].classification.category, "deps-patch");
 });
 
+// A version 3 lockfile with these packages.
+const lock = (pkgs, extra = {}) => JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...pkgs }, ...extra });
+// A lockfile entry for lodash at this version, from the npm registry.
+const lodash = (v, more = {}) => ({ "node_modules/lodash": { version: v, resolved: `https://registry.npmjs.org/lodash/-/lodash-${v}.tgz`, integrity: `sha512-${v}`, ...more } });
+
 test("the npm adapter fails closed on what is not a plain version step", () => {
   const repo = gitRepo(POLICY);
   repo.git("checkout", "-q", "main");
-  const lock = (pkgs, extra = {}) => JSON.stringify({ lockfileVersion: 3, packages: { "": {}, ...pkgs }, ...extra });
-  const lodash = (v, more = {}) => ({ "node_modules/lodash": { version: v, resolved: `https://registry.npmjs.org/lodash/-/lodash-${v}.tgz`, integrity: `sha512-${v}`, ...more } });
   repo.write("package.json", JSON.stringify({ name: "w", dependencies: { lodash: "^4.17.20" } }));
   repo.write("package-lock.json", lock(lodash("4.17.20")));
   const base = repo.commit("base");
-  const at = (pkg, lockText) => {
-    repo.write("package.json", JSON.stringify(pkg));
+  const at = (packageJson, lockText) => {
+    repo.write("package.json", JSON.stringify(packageJson));
     repo.write("package-lock.json", lockText);
     return repo.commit("change");
   };
@@ -360,11 +374,11 @@ test("the GitHub adapter reads facts without writing, and unknown protection sta
     ],
     "repos/acme/widgets/branches/main": { commit: { sha: "1".repeat(40) } },
   };
-  const api = (path) => {
-    calls.push(path);
-    const key = path.replace(/[?&]per_page=100&page=\d+$/, "");
+  const api = (endpoint) => {
+    calls.push(endpoint);
+    const key = endpoint.replace(/[?&]per_page=100&page=\d+$/, "");
     if (key.endsWith("/protection")) throw Object.assign(new Error("Not Found"), { status: 404 });
-    if (!(key in responses)) throw new Error(`unexpected ${path}`);
+    if (!Object.hasOwn(responses, key)) throw new Error(`unexpected ${endpoint}`);
     return responses[key];
   };
   const f = githubFacts({ repo: "acme/widgets", number: 9, api, now: () => "t" });
@@ -379,16 +393,16 @@ test("the GitHub adapter reads facts without writing, and unknown protection sta
   assert.deepEqual(f.checks.required, null);
   assert.deepEqual(f.branchProtection, { known: false, satisfied: null, mergeableState: "clean" });
   assert.equal(f.target.commit, "1".repeat(40));
-  assert.ok(calls.every((c) => !/merge$/.test(c)), "no merge endpoint is called");
+  assert.ok(calls.every((c) => !c.endsWith('merge')), "no merge endpoint is called");
 
   // An approval from a reviewer without write access does not count.
   responses["repos/acme/widgets/pulls/9/reviews"] = [{ user: { login: "c" }, state: "APPROVED", commit_id: head }, { user: { login: "z" }, state: "APPROVED", commit_id: head }];
   const g = githubFacts({
     repo: "acme/widgets",
     number: 9,
-    api: (path) => {
-      if (path.endsWith("/collaborators/z/permission")) throw Object.assign(new Error("Not Found"), { status: 404 });
-      return api(path);
+    api: (endpoint) => {
+      if (endpoint.endsWith("/collaborators/z/permission")) throw Object.assign(new Error("Not Found"), { status: 404 });
+      return api(endpoint);
     },
     now: () => "t",
   });
@@ -406,7 +420,7 @@ test("a round stored by an older build, without the newer merge settings, is blo
   const { state, facts } = eligibleCase({ finding: f });
   const old = structuredClone(state);
   old.rounds[1].policy.resolved.actions.merge = { enabled: false };
-  const e = evaluateEligibility({ state: old, facts });
-  assert.equal(e.outcome, BLOCKED);
-  assert.deepEqual(codes(e), ["merge-disabled", "disqualifying-finding"]);
+  const decision = evaluateEligibility({ state: old, facts });
+  assert.equal(decision.outcome, BLOCKED);
+  assert.deepEqual(codes(decision), ["merge-disabled", "disqualifying-finding"]);
 });

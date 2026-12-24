@@ -19,6 +19,14 @@ import { defaultPolicy, parsePolicy } from "./load.mjs";
 
 export const POLICY_CHANGE = "policy-change";
 
+/**
+ * Finds the trusted policy for a change, and escalates when the change edits
+ * or deletes the policy file.
+ * @param {{ git: any, targetRef: string, head: string, path?: string }} options The git
+ * interface, the target branch, the head under review and the policy file's path.
+ * @returns {any} The trusted policy, the target and head commits, the proposed
+ * policy when the change alters it, and any escalations.
+ */
 export function trustedPolicy({ git, targetRef, head, path = POLICY_FILE }) {
   const tip = git.resolveCommit(targetRef);
   const headCommit = git.resolveCommit(head);
@@ -30,17 +38,17 @@ export function trustedPolicy({ git, targetRef, head, path = POLICY_FILE }) {
   let proposed = null;
   const escalations = [];
   if (!same) {
-    let valid = true;
+    let isValid = true;
     let errors = [];
     if (headBytes) {
       try {
         parsePolicy(headBytes, { kind: "repo", path, ref: head, commit: headCommit });
-      } catch (e) {
-        valid = false;
-        errors = e.errors?.length ? e.errors : [{ path: "(file)", message: e.message }];
+      } catch (error) {
+        isValid = false;
+        errors = error.errors?.length ? error.errors : [{ path: "(file)", message: error.message }];
       }
     }
-    proposed = { path, commit: headCommit, digest: headBytes ? sha256(headBytes) : null, deleted: headBytes === null, valid, errors };
+    proposed = { path, commit: headCommit, digest: headBytes ? sha256(headBytes) : null, deleted: headBytes === null, valid: isValid, errors };
     escalations.push({
       code: POLICY_CHANGE,
       path,

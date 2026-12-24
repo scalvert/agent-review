@@ -4,37 +4,50 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 import { gitRepo, stateRoot, finding } from "./helpers.mjs";
 
 const BIN = new URL("../src/cli/main.mjs", import.meta.url).pathname;
 
+/**
+ * A runner for the command line against one repository and state root.
+ * @param {{ dir: string }} repo The repository to run in.
+ * @param {string} state The state root.
+ * @returns {(cliArguments: string[], options?: { actor?: string | null, input?: string }) => { status: number | null, json: any, stdout: string, stderr: string }} Runs a command, without the developer's own actor.
+ */
 function cli(repo, state) {
   /**
-   * @param {string[]} args
-   * @param {{ actor?: string | null, input?: string }} [options]
+   * Runs one command.
+   * @param {string[]} cliArguments The command and its options.
+   * @param {{ actor?: string | null, input?: string }} [options] The actor (null for none), and standard input.
+   * @returns {{ status: number | null, json: any, stdout: string, stderr: string }} The exit status, the parsed JSON output if any, and the raw output.
    */
-  return (args, { actor = "agent:test", input } = {}) => {
+  return (cliArguments, { actor = "agent:test", input } = {}) => {
     // A hermetic environment: the developer's own AGENT_REVIEW_ACTOR must not
     // change what these tests see.
-    const env = { ...process.env };
-    delete env.AGENT_REVIEW_ACTOR;
-    const r = spawnSync("node", [BIN, ...args, "--state", state, "--cwd", repo.dir, ...(actor ? ["--actor", actor] : [])], { encoding: "utf8", input, env });
+    const environment = { ...process.env };
+    delete environment.AGENT_REVIEW_ACTOR;
+    const r = spawnSync("node", [BIN, ...cliArguments, "--state", state, "--cwd", repo.dir, ...(actor ? ["--actor", actor] : [])], { encoding: "utf8", input, env: environment });
     let json = null;
     try {
       json = JSON.parse(r.status === 0 ? r.stdout : r.stderr);
-    } catch {}
+    } catch {
+      // Text output, or no output: json stays null.
+    }
     return { status: r.status, json, stdout: r.stdout, stderr: r.stderr };
   };
 }
+
+// The order Array#sort uses by default: by text, code unit by code unit.
+const byText = (a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
 
 const K = ["--repo", "acme/widgets", "--key", "7"];
 
 test("the full flow on the command line, with a refused step along the way", () => {
   const repo = gitRepo({ version: 1 });
   const run = cli(repo, stateRoot());
-  const dir = mkdtempSync(join(tmpdir(), "cli-"));
-  const f1 = join(dir, "f1.json");
+  const directory = mkdtempSync(path.join(tmpdir(), "cli-"));
+  const f1 = path.join(directory, "f1.json");
   writeFileSync(f1, JSON.stringify([finding(1)]));
 
   const started = run(["review", "start", ...K, "--target", "main", "--head", "feature", "--lenses", "security"]);
@@ -64,7 +77,7 @@ test("the full flow on the command line, with a refused step along the way", () 
   assert.equal(same.status, 1);
   assert.equal(same.json.error.reasons[0].code, "verifier-not-independent");
 
-  const rationale = join(dir, "why.txt");
+  const rationale = path.join(directory, "why.txt");
   writeFileSync(rationale, "reproduced with a failing test\n");
   for (const [kind, label] of /** @type {[string, string][]} */ ([["finding-verification", "confirmed"], ["finding-severity", "should-fix"], ["finding-origin", "introduced"], ["finding-triage", "needs-judgment"]])) {
     const r = run(["review", "decide", ...K, "--candidate", "1", "--kind", kind, "--label", label, "--probability", "0.9", "--rationale-file", rationale, "--verifier-model", "openai/gpt-5.5", "--head", "feature"]);
@@ -79,7 +92,7 @@ test("the full flow on the command line, with a refused step along the way", () 
   // The person sees only the judgment call, not every finding.
   const box = run(["inbox"], { actor: null });
   assert.equal(box.status, 0, box.stderr);
-  assert.deepEqual(box.json.map((i) => [i.repo, i.key, i.code, i.finding]), [["acme/widgets", "7", "needs-judgment", 1]]);
+  assert.deepEqual(box.json.map((item) => [item.repo, item.key, item.code, item.finding]), [["acme/widgets", "7", "needs-judgment", 1]]);
 
   // It is the person's call: an agent cannot settle it, a person can.
   assert.equal(run(["review", "dispose", ...K, "--finding", "1", "--as", "wrong"]).json.error.code, "workflow/forbidden");
@@ -102,9 +115,9 @@ test("the full flow on the command line, with a refused step along the way", () 
 test("merge and link take numbers on the command line, and refuse an internal key", () => {
   const repo = gitRepo({ version: 1 });
   const run = cli(repo, stateRoot());
-  const ok = (args, opts) => {
-    const r = run(args, opts);
-    assert.equal(r.status, 0, `${args.join(" ")}\n${r.stderr}`);
+  const ok = (cliArguments, options) => {
+    const r = run(cliArguments, options);
+    assert.equal(r.status, 0, `${cliArguments.join(" ")}\n${r.stderr}`);
     return r;
   };
   ok(["review", "start", ...K, "--target", "main", "--head", "feature", "--lenses", "security"]);
@@ -187,7 +200,7 @@ test("usage errors exit 2; refused steps exit 1 with JSON", () => {
 test("policy check validates a file and shows the trusted policy", () => {
   const repo = gitRepo({ version: 1, review: { minReviewers: 2 } });
   const run = cli(repo, stateRoot());
-  const bad = join(repo.dir, "bad.json");
+  const bad = path.join(repo.dir, "bad.json");
   writeFileSync(bad, JSON.stringify({ version: 1, review: { minReviewers: 0 } }));
   const r = run(["policy", "check", "--file", bad], { actor: null });
   assert.equal(r.status, 1);
@@ -212,8 +225,8 @@ test("--text gives a person a few lines, not JSON", () => {
   assert.equal(lines[2], "for a person: slot correctness failed (rate limited); retry it, or accept the gap");
   const refused = run(["review", "advance", ...K, "--text"]);
   assert.equal(refused.status, 1);
-  assert.equal(refused.stderr.split("\n")[0], "refused: the panel is not complete");
-  assert.match(refused.stderr, /^  - slot correctness \(correctness\) failed: rate limited/m);
+  assert.equal(refused.stderr.split("\n", 1)[0], "refused: the panel is not complete");
+  assert.match(refused.stderr, /^ {2}- slot correctness \(correctness\) failed: rate limited/m);
   assert.equal(run(["inbox", "--text"], { actor: null }).stdout.trim(), "acme/widgets 7: slot correctness failed (rate limited); retry it, or accept the gap");
   assert.equal(run(["review", "next", ...K, "--text", "--json"], { actor: null }).status, 2);
 });
@@ -222,8 +235,8 @@ test("a v1 ledger is imported on first read, and one unreadable review does not 
   const repo = gitRepo({ version: 1 });
   const state = stateRoot();
   const run = cli(repo, state);
-  const v1 = join(state, "reviews", "acme", "widgets", "3.json");
-  mkdirSync(join(v1, ".."), { recursive: true });
+  const v1 = path.join(state, "reviews", "acme", "widgets", "3.json");
+  mkdirSync(path.join(v1, ".."), { recursive: true });
   writeFileSync(v1, JSON.stringify({ schema: "scalvert.review/v1", repo: "acme/widgets", key: "3", rounds: [{ round: 1 }], findings: [] }));
   const before = readFileSync(v1);
   const n = run(["review", "next", "--repo", "acme/widgets", "--key", "3"], { actor: null });
@@ -233,12 +246,12 @@ test("a v1 ledger is imported on first read, and one unreadable review does not 
 
   run(["review", "start", ...K, "--head", "feature"]);
   run(["review", "run", ...K, "--slot", "correctness", "--status", "failed", "--reason", "timed out", "--head", "feature"]);
-  const future = join(state, "v2", "acme", "widgets", "8", "events.jsonl");
-  mkdirSync(join(future, ".."), { recursive: true });
+  const future = path.join(state, "v2", "acme", "widgets", "8", "events.jsonl");
+  mkdirSync(path.join(future, ".."), { recursive: true });
   writeFileSync(future, `${JSON.stringify({ schema: "agent-review.event/v1", seq: 1, at: "t", op: { id: "x", digest: "d", index: 0, size: 1 }, type: "review.from-the-future", actor: "agent:x", data: {} })}\n`);
   const box = run(["inbox"], { actor: null });
   assert.equal(box.status, 0, box.stderr);
-  assert.deepEqual(box.json.map((i) => [i.key, i.code]).sort(), [["7", "run-failed"], ["8", "unreadable"]]);
+  assert.deepEqual(box.json.map((item) => [item.key, item.code]).toSorted(byText), [["7", "run-failed"], ["8", "unreadable"]]);
 });
 
 test("the default target is the remote's default branch when there is one", () => {
@@ -254,8 +267,8 @@ test("the default target is the remote's default branch when there is one", () =
 });
 
 test("the bin works through a symlink, as npm installs it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "bin-"));
-  const link = join(dir, "agent-review");
+  const directory = mkdtempSync(path.join(tmpdir(), "bin-"));
+  const link = path.join(directory, "agent-review");
   symlinkSync(BIN, link);
   const r = spawnSync("node", [link, "--help"], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);

@@ -7,7 +7,7 @@ import { validateV1 } from "./validate.mjs";
 
 export class PolicyError extends Error {
   constructor(code, message, errors = []) {
-    super(errors.length ? `${message}\n${errors.map((e) => `  ${e.path}: ${e.message}`).join("\n")}` : message);
+    super(errors.length > 0 ? `${message}\n${errors.map((problem) => `  ${problem.path}: ${problem.message}`).join("\n")}` : message);
     this.name = "PolicyError";
     this.code = code;
     this.errors = errors;
@@ -22,8 +22,13 @@ export const WEAKENING = "policy/weakening";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-// Settings fill in from the defaults section by section. A list in the file
-// replaces the default list.
+/**
+ * Settings fill in from the defaults section by section. A list in the file
+ * replaces the default list.
+ * @param {any} base The defaults.
+ * @param {any} over The settings from the file.
+ * @returns {any} A new object; neither input is changed.
+ */
 function merge(base, over) {
   if (!isObject(base) || !isObject(over)) return structuredClone(over);
   const out = structuredClone(base);
@@ -31,7 +36,13 @@ function merge(base, over) {
   return out;
 }
 
-// The unversioned file from before the harness: { review: { depth, deepPaths } }.
+/**
+ * Reads the unversioned file from before the harness:
+ * { review: { depth, deepPaths } }.
+ * @param {any} raw The parsed file.
+ * @returns {any} The same settings as version 1, or null when the file is not
+ * in that shape.
+ */
 function versionZero(raw) {
   if (!isObject(raw) || Object.keys(raw).some((k) => k !== "review") || !isObject(raw.review ?? {})) return null;
   const review = raw.review ?? {};
@@ -42,6 +53,10 @@ function versionZero(raw) {
   return mapped;
 }
 
+/**
+ * The policy a repository without a policy file gets.
+ * @returns {any} The resolved default policy, with its provenance.
+ */
 export function defaultPolicy() {
   const policy = structuredClone(DEFAULT_POLICY);
   return {
@@ -54,16 +69,24 @@ export function defaultPolicy() {
   };
 }
 
-// source: where the bytes came from, recorded as provenance. For a file
-// read from git: { kind: "repo", path, ref, commit }.
-export function parsePolicy(bytes, source = { kind: "file", path: POLICY_FILE }) {
+// Where policy bytes come from when the caller does not say.
+const FILE_SOURCE = Object.freeze({ kind: "file", path: POLICY_FILE });
+
+/**
+ * Parses, validates and resolves a policy file.
+ * @param {Buffer | string} bytes The file's contents.
+ * @param {{ kind?: string | undefined, path?: string | undefined, ref?: string | null | undefined, commit?: string | null | undefined }} [source] Where the bytes came
+ * from, recorded as provenance. For a file read from git: { kind: "repo", path, ref, commit }.
+ * @returns {any} The resolved policy, the declared settings, provenance and warnings.
+ */
+export function parsePolicy(bytes, source = FILE_SOURCE) {
   const text = Buffer.isBuffer(bytes) ? bytes.toString("utf8") : String(bytes);
   const where = [source.path ?? POLICY_FILE, source.commit ? `at ${source.commit.slice(0, 12)}` : null].filter(Boolean).join(" ");
   let raw;
   try {
     raw = JSON.parse(text);
-  } catch (e) {
-    throw new PolicyError(NOT_JSON, `${where}: not valid JSON (${e.message})`);
+  } catch (error) {
+    throw new PolicyError(NOT_JSON, `${where}: not valid JSON (${error.message})`);
   }
   const warnings = [];
   let declared = raw;
@@ -78,10 +101,11 @@ export function parsePolicy(bytes, source = { kind: "file", path: POLICY_FILE })
     throw new PolicyError(UNSUPPORTED_VERSION, `${where}: version ${JSON.stringify(raw.version)} is not supported; this harness supports version ${SUPPORTED_VERSIONS.join(", ")}`);
   }
   const errors = validateV1(declared);
-  if (errors.length) throw new PolicyError(INVALID, `${where}: invalid policy`, errors);
+  if (errors.length > 0) throw new PolicyError(INVALID, `${where}: invalid policy`, errors);
   // $schema is for editors. Leaving it out of the resolved policy keeps the
   // effective digest the same when only the schema URL changes.
-  const { $schema: _schema, ...settings } = declared;
+  const settings = { ...declared };
+  delete settings.$schema;
   const policy = merge(DEFAULT_POLICY, settings);
   return {
     policy,

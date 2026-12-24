@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import path from "node:path";
 import { CLOSED_GRACE_DAYS, INVALID, applyGc, openReview, planGc, readLeases, releaseWorkdir, reviewPaths, workdir } from "../src/index.mjs";
 import { repoWorkState } from "../src/adapters/git.mjs";
 import { pullState } from "../src/adapters/github.mjs";
@@ -16,22 +16,23 @@ import { gitRepo } from "./helpers.mjs";
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const AGENT = "agent:test";
-const root = () => mkdtempSync(join(tmpdir(), "gc-"));
-const code = (c) => (/** @type {any} */ e) => e.code === c;
+const root = () => mkdtempSync(path.join(tmpdir(), "gc-"));
+const code = (c) => (/** @type {any} */ error) => error.code === c;
 const later = (days) => Date.now() + days * DAY;
 const REPO = gitRepo({ version: 1 });
 
-// A started review (reviewing), or one reported with no findings (complete),
-// with a work directory holding one file. The lease from workdir() runs out
-// after 4 hours, so a plan a day later sees none.
 /**
- * @param {string} state
- * @param {string} key
- * @param {{ repo?: string, file?: string | null, reported?: boolean }} [options]
+ * A started review (reviewing), or one reported with no findings (complete),
+ * with a work directory holding one file. The lease from workdir() runs out
+ * after 4 hours, so a plan a day later sees none.
+ * @param {string} state The state root.
+ * @param {string} key The review's key.
+ * @param {{ repo?: string, file?: string | null, reported?: boolean }} [options] The repository, the file to write (null for none), and whether to report.
+ * @returns {{ ref: { repo: string, key: string }, path: string, lease: any, paths: any }} The review's reference, work directory, lease and paths.
  */
 function review(state, key, { repo = "acme/widgets", file = "scratch.txt", reported = false } = {}) {
-  const ref = { repo, key };
-  const r = openReview(state, ref);
+  const reference = { repo, key };
+  const r = openReview(state, reference);
   r.start({ git: REPO.adapter, targetRef: "main", head: "feature", lenses: ["security"], actor: AGENT });
   if (reported) {
     r.recordRun({ slot: "correctness", status: "ok", model: "anthropic/opus", head: REPO.head, actor: AGENT, findings: [] });
@@ -39,40 +40,47 @@ function review(state, key, { repo = "acme/widgets", file = "scratch.txt", repor
     r.advance({ actor: AGENT });
     r.report({ actor: AGENT });
   }
-  const { path, lease } = workdir(state, ref, { actor: AGENT });
-  if (file) writeFileSync(join(path, file), "x".repeat(4096));
-  return { ref, path, lease, paths: reviewPaths(state, ref) };
+  const { path: workPath, lease } = workdir(state, reference, { actor: AGENT });
+  if (file) writeFileSync(path.join(workPath, file), "x".repeat(4096));
+  return { ref: reference, path: workPath, lease, paths: reviewPaths(state, reference) };
 }
 
-const git = (dir, ...args) => execFileSync("git", ["-C", dir, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const git = (directory, ...gitArguments) => execFileSync("git", ["-C", directory, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...gitArguments], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
-// A clone of a bare remote, with one commit pushed.
+/**
+ * A clone of a bare remote, with one commit pushed.
+ * @param {string} into The directory to clone into.
+ * @returns {string} The clone's directory.
+ */
 function clone(into) {
-  const remote = mkdtempSync(join(tmpdir(), "gc-remote-"));
+  const remote = mkdtempSync(path.join(tmpdir(), "gc-remote-"));
   git(remote, "init", "-q", "--bare", "-b", "main");
   git(into, "clone", "-q", remote, "repo");
-  const dir = join(into, "repo");
-  writeFileSync(join(dir, "a.txt"), "1\n");
-  git(dir, "add", "-A");
-  git(dir, "commit", "-q", "-m", "one");
-  git(dir, "push", "-q", "origin", "HEAD:main");
-  return dir;
+  const directory = path.join(into, "repo");
+  writeFileSync(path.join(directory, "a.txt"), "1\n");
+  git(directory, "add", "-A");
+  git(directory, "commit", "-q", "-m", "one");
+  git(directory, "push", "-q", "origin", "HEAD:main");
+  return directory;
 }
 
-const byKey = (plan) => Object.fromEntries(plan.items.map((i) => [i.key, i]));
-const status = (i) => [i.status, i.removable, i.reasons[0].code];
+// The host's answer for a pull request that has merged.
+const mergedHost = () => ({ state: "merged", reason: null });
+
+const byKey = (plan) => Object.fromEntries(plan.items.map((item) => [item.key, item]));
+const status = (item) => [item.status, item.removable, item.reasons[0].code];
 
 test("workdir: needs a review and an actor, lives under it, and hands out a lease", () => {
   const state = root();
   assert.throws(() => workdir(state, { repo: "acme/widgets", key: "7" }, { actor: AGENT }), code(INVALID));
   const { ref, paths, lease } = review(state, "7", { file: null });
-  assert.equal(paths.work, join(paths.dir, "work"));
+  assert.equal(paths.work, path.join(paths.dir, "work"));
   assert.throws(() => workdir(state, ref, {}), code(INVALID), "a lease names who holds it");
   assert.throws(() => workdir(state, ref, { actor: AGENT, leaseMs: 0 }), code(INVALID));
   assert.match(lease.id, /^[0-9a-f]{12}$/);
   assert.equal(lease.renewed, false);
   assert.equal(Date.parse(lease.expiresAt) - Date.parse(lease.renewedAt), 4 * HOUR);
-  assert.ok(existsSync(join(paths.dir, "leases", `${lease.id}.json`)), "leases live outside work/");
+  assert.ok(existsSync(path.join(paths.dir, "leases", `${lease.id}.json`)), "leases live outside work/");
 
   const again = workdir(state, ref, { actor: AGENT, lease: lease.id, leaseMs: 8 * HOUR });
   assert.deepEqual([again.created, again.lease.id, again.lease.renewed, again.lease.acquiredAt], [false, lease.id, true, lease.acquiredAt]);
@@ -94,12 +102,11 @@ test("status: a live lease is in use, whatever else is true", () => {
   const state = root();
   const { ref } = review(state, "1");
   workdir(state, ref, { actor: "agent:long-eval", leaseMs: 7 * DAY });
-  const host = () => ({ state: "merged", reason: null });
-  const [item] = planGc(state, { idleDays: 0, now: later(2), hostState: host }).items;
+  const [item] = planGc(state, { idleDays: 0, now: later(2), hostState: mergedHost }).items;
   assert.deepEqual(status(item), ["in-use", false, "leased"]);
   assert.match(String(item?.reasons[0]?.message), /leased by agent:long-eval until /);
   assert.equal(item?.leases.filter((l) => l.live).length, 1);
-  assert.equal(item?.leases.filter((l) => !l.live)[0]?.why, "expired");
+  assert.equal(item?.leases.find((l) => !l.live)?.why, "expired");
 });
 
 test("status: a lease whose process has exited no longer counts", async () => {
@@ -132,7 +139,7 @@ test("status: renewing a lease without a pid keeps the process it was bound to",
     child.kill();
   }
   await exit;
-  const [l] = readLeases(state, ref).filter((x) => x.pid === child.pid);
+  const l = readLeases(state, ref).find((x) => x.pid === child.pid);
   assert.deepEqual([l?.live, l?.why], [false, `process ${child.pid} has exited`]);
 });
 
@@ -143,8 +150,11 @@ test("status: in review, paused, done and idle, from the workflow and the host",
   review(state, "merged", { reported: true });
   review(state, "closed");
   review(state, "fresh-merge");
-  const host = { merged: "merged", closed: "closed", "fresh-merge": "merged", complete: "open" };
-  const hostState = (ref) => (host[ref.key] ? { state: host[ref.key], reason: null } : null);
+  const host = new Map([["merged", "merged"], ["closed", "closed"], ["fresh-merge", "merged"], ["complete", "open"]]);
+  const hostState = (reference) => {
+    const pullRequest = host.get(reference.key);
+    return pullRequest ? { state: pullRequest, reason: null } : null;
+  };
 
   const p = byKey(planGc(state, { idleDays: 30, now: later(CLOSED_GRACE_DAYS + 1), hostState }));
   assert.deepEqual(status(p.reviewing), ["in-review", false, "in-review"]);
@@ -169,9 +179,9 @@ test("status: the list is ordered by status, and a dry run changes nothing", () 
   const busy = review(state, "busy");
   workdir(state, busy.ref, { actor: AGENT, leaseMs: 7 * DAY });
   const plan = planGc(state, { idleDays: 0, now: later(1) });
-  assert.deepEqual(plan.items.map((i) => [i.key, i.status]), [["busy", "in-use"], ["idle", "idle"]]);
+  assert.deepEqual(plan.items.map((item) => [item.key, item.status]), [["busy", "in-use"], ["idle", "idle"]]);
   assert.ok(plan.bytes.removable >= 4096);
-  assert.ok(plan.items.every((i) => existsSync(i.path)));
+  assert.ok(plan.items.every((item) => existsSync(item.path)));
 });
 
 test("apply: removes the work directory and its spent leases, never the review's history", () => {
@@ -184,7 +194,7 @@ test("apply: removes the work directory and its spent leases, never the review's
   assert.ok(!existsSync(paths.work));
   assert.equal(readFileSync(paths.log, "utf8"), log);
   assert.ok(existsSync(paths.snapshot));
-  assert.deepEqual(readdirSync(join(paths.dir, "leases")), [], "the spent lease is pruned");
+  assert.deepEqual(readdirSync(path.join(paths.dir, "leases")), [], "the spent lease is pruned");
   assert.equal(openReview(state, ref).read().round, 1, "the review reads as before");
   assert.equal(planGc(state, { idleDays: 0 }).items.length, 0);
 });
@@ -193,15 +203,15 @@ test("git work protects a directory: uncommitted, untracked, unpushed or stashed
   const state = root();
   const cases = {
     clean: () => {},
-    dirty: (d) => writeFileSync(join(d, "a.txt"), "2\n"),
-    untracked: (d) => writeFileSync(join(d, "new.txt"), "n\n"),
+    dirty: (d) => writeFileSync(path.join(d, "a.txt"), "2\n"),
+    untracked: (d) => writeFileSync(path.join(d, "new.txt"), "n\n"),
     unpushed: (d) => {
-      writeFileSync(join(d, "b.txt"), "b\n");
+      writeFileSync(path.join(d, "b.txt"), "b\n");
       git(d, "add", "-A");
       git(d, "commit", "-q", "-m", "local only");
     },
     stashed: (d) => {
-      writeFileSync(join(d, "a.txt"), "3\n");
+      writeFileSync(path.join(d, "a.txt"), "3\n");
       git(d, "stash", "-q");
     },
   };
@@ -218,16 +228,16 @@ test("git work protects a directory: uncommitted, untracked, unpushed or stashed
 
 test("checking a clone does not rewrite its index, so planning neither moves its idle time nor stops gc", () => {
   const state = root();
-  const { ref, path, lease } = review(state, "1", { file: null });
+  const { ref, path: workPath, lease } = review(state, "1", { file: null });
   releaseWorkdir(state, ref, { lease: lease.id, actor: AGENT });
-  const dir = clone(path);
+  const directory = clone(workPath);
   // Touch a tracked file without changing it, so the index's cached stat
   // data is stale and a plain git status would refresh and write the index.
-  const index = join(dir, ".git", "index");
+  const index = path.join(directory, ".git", "index");
   const old = new Date(Date.now() - HOUR);
   utimesSync(index, old, old);
   const touched = new Date(Date.now() - HOUR / 2);
-  utimesSync(join(dir, "a.txt"), touched, touched);
+  utimesSync(path.join(directory, "a.txt"), touched, touched);
   const before = statSync(index).mtimeMs;
 
   const plan = planGc(state, { idleDays: 0, checkRepo: repoWorkState });
@@ -236,23 +246,24 @@ test("checking a clone does not rewrite its index, so planning neither moves its
 
   const done = applyGc(state, plan, { checkRepo: repoWorkState });
   assert.equal(done.items[0].removed, true, JSON.stringify(done.items[0].reasons));
-  assert.ok(!existsSync(path));
+  assert.ok(!existsSync(workPath));
 });
 
 test("a linked worktree on a branch can go; one with commits only its HEAD has is protected", () => {
   const state = root();
-  const main = clone(mkdtempSync(join(tmpdir(), "gc-main-")));
+  const mainParent = mkdtempSync(path.join(tmpdir(), "gc-main-"));
+  const main = clone(mainParent);
   const onBranch = review(state, "branch", { file: null }).path;
-  git(main, "worktree", "add", "-q", "-b", "feature", join(onBranch, "wt"));
-  writeFileSync(join(onBranch, "wt", "c.txt"), "c\n");
-  git(join(onBranch, "wt"), "add", "-A");
-  git(join(onBranch, "wt"), "commit", "-q", "-m", "on the branch");
+  git(main, "worktree", "add", "-q", "-b", "feature", path.join(onBranch, "wt"));
+  writeFileSync(path.join(onBranch, "wt", "c.txt"), "c\n");
+  git(path.join(onBranch, "wt"), "add", "-A");
+  git(path.join(onBranch, "wt"), "commit", "-q", "-m", "on the branch");
 
   const detached = review(state, "detached", { file: null }).path;
-  git(main, "worktree", "add", "-q", "--detach", join(detached, "wt"));
-  writeFileSync(join(detached, "wt", "d.txt"), "d\n");
-  git(join(detached, "wt"), "add", "-A");
-  git(join(detached, "wt"), "commit", "-q", "-m", "only HEAD has this");
+  git(main, "worktree", "add", "-q", "--detach", path.join(detached, "wt"));
+  writeFileSync(path.join(detached, "wt", "d.txt"), "d\n");
+  git(path.join(detached, "wt"), "add", "-A");
+  git(path.join(detached, "wt"), "commit", "-q", "-m", "only HEAD has this");
 
   const plan = byKey(planGc(state, { idleDays: 0, now: later(1), checkRepo: repoWorkState }));
   assert.equal(plan.branch.removable, true, "the branch keeps the commit in the main repository");
@@ -262,9 +273,9 @@ test("a linked worktree on a branch can go; one with commits only its HEAD has i
 
 test("protected: a repository git cannot read, or a review the harness cannot read", () => {
   const state = root();
-  const { path } = review(state, "1", { file: null });
-  mkdirSync(join(path, "broken"));
-  writeFileSync(join(path, "broken", ".git"), "gitdir: /nonexistent/worktree\n");
+  const { path: workPath } = review(state, "1", { file: null });
+  mkdirSync(path.join(workPath, "broken"));
+  writeFileSync(path.join(workPath, "broken", ".git"), "gitdir: /nonexistent/worktree\n");
   const [item] = planGc(state, { idleDays: 0, now: later(1), checkRepo: repoWorkState }).items;
   assert.deepEqual(status(item), ["protected", false, "git-unreadable"]);
 
@@ -280,19 +291,19 @@ test("apply assesses again under the lock: a new lease, a held lock, a change, o
   const locked = review(state, "locked");
   const changed = review(state, "changed");
   const gitWork = review(state, "git");
-  mkdirSync(join(gitWork.path, "repo"));
-  writeFileSync(join(gitWork.path, "repo", ".git"), "");
+  mkdirSync(path.join(gitWork.path, "repo"));
+  writeFileSync(path.join(gitWork.path, "repo", ".git"), "");
   // Clean when planned, with uncommitted work by the time gc removes it.
   const plan = planGc(state, { idleDays: 0, now: later(1), checkRepo: () => [] });
-  assert.ok(plan.items.every((i) => i.removable));
+  assert.ok(plan.items.every((item) => item.removable));
 
   workdir(state, leased.ref, { actor: "agent:late", leaseMs: 7 * DAY });
   const token = acquire(locked.paths.lock);
-  const late = join(changed.path, "late.txt");
+  const late = path.join(changed.path, "late.txt");
   writeFileSync(late, "x");
   const future = new Date(Date.now() + 5000);
   utimesSync(late, future, future);
-  const checkRepo = (r) => (r === join(gitWork.path, "repo") ? [{ code: "git-uncommitted", message: "1 uncommitted path" }] : []);
+  const checkRepo = (r) => (r === path.join(gitWork.path, "repo") ? [{ code: "git-uncommitted", message: "1 uncommitted path" }] : []);
   try {
     const done = byKey(applyGc(state, plan, { now: later(1), checkRepo }));
     assert.deepEqual(status(done.leased), ["in-use", false, "leased"]);
@@ -300,7 +311,7 @@ test("apply assesses again under the lock: a new lease, a held lock, a change, o
     assert.deepEqual(status(done.changed), ["protected", false, "changed"]);
     assert.deepEqual(status(done.git), ["protected", false, "git-uncommitted"]);
     assert.match(done.git.reasons[0].message, /^repo: /);
-    assert.ok(Object.values(done).every((i) => i.removed === false));
+    assert.ok(Object.values(done).every((item) => item.removed === false));
   } finally {
     release(locked.paths.lock, token);
   }
@@ -309,8 +320,8 @@ test("apply assesses again under the lock: a new lease, a held lock, a change, o
 
 test("a work directory that is a link is never walked or removed", () => {
   const state = root();
-  const outside = mkdtempSync(join(tmpdir(), "gc-outside-"));
-  writeFileSync(join(outside, "keep.txt"), "mine");
+  const outside = mkdtempSync(path.join(tmpdir(), "gc-outside-"));
+  writeFileSync(path.join(outside, "keep.txt"), "mine");
   const { paths } = review(state, "1", { file: null });
   execFileSync("rm", ["-r", paths.work]);
   symlinkSync(outside, paths.work);
@@ -321,36 +332,40 @@ test("a work directory that is a link is never walked or removed", () => {
   const forged = { ...plan, items: [{ ...plan.items[0], removable: true, lastActivityAt: new Date(later(1)).toISOString() }] };
   const [item] = applyGc(state, forged, { now: later(1) }).items;
   assert.deepEqual([item.removed, item.reasons[0].code], [false, "outside-root"]);
-  assert.ok(existsSync(join(outside, "keep.txt")));
+  assert.ok(existsSync(path.join(outside, "keep.txt")));
 });
 
-// Three removable directories, in plan order 1, 2, 3 (largest first). The
-// second holds a read-only directory with a file in it, so removing it fails
-// part way. undo() restores the mode so the temporary directory can go.
+/**
+ * Three removable directories, in plan order 1, 2, 3 (largest first). The
+ * second holds a read-only directory with a file in it, so removing it fails
+ * part way. undo() restores the mode so the temporary directory can go.
+ * @param {string} state The state root.
+ * @returns {{ one: any, two: any, three: any, stuck: string, undo: () => void }} The three reviews, the read-only directory, and undo.
+ */
 function threeWithOneStuck(state) {
   const one = review(state, "1");
-  writeFileSync(join(one.path, "big.bin"), "x".repeat(65536));
+  writeFileSync(path.join(one.path, "big.bin"), "x".repeat(65_536));
   const two = review(state, "2");
-  const stuck = join(two.path, "ro");
+  const stuck = path.join(two.path, "ro");
   mkdirSync(stuck);
-  writeFileSync(join(stuck, "held.txt"), "x".repeat(4096));
+  writeFileSync(path.join(stuck, "held.txt"), "x".repeat(4096));
   chmodSync(stuck, 0o555);
   const three = review(state, "3", { file: null });
   return { one, two, three, stuck, undo: () => chmodSync(stuck, 0o755) };
 }
-const rootUser = process.getuid?.() === 0;
+const isRootUser = process.getuid?.() === 0;
 
 // Root can remove a read-only directory, so these two cannot fail as root.
-test.skipIf(rootUser)("apply: a directory that cannot be removed is reported as failed, and the others still go", ({ onTestFinished }) => {
+test.skipIf(isRootUser)("apply: a directory that cannot be removed is reported as failed, and the others still go", ({ onTestFinished }) => {
   const state = root();
   const { one, two, three, stuck, undo } = threeWithOneStuck(state);
   onTestFinished(undo);
   const plan = planGc(state, { idleDays: 0, now: later(1) });
-  assert.deepEqual(plan.items.map((i) => [i.key, i.removable]), [["1", true], ["2", true], ["3", true]]);
+  assert.deepEqual(plan.items.map((item) => [item.key, item.removable]), [["1", true], ["2", true], ["3", true]]);
 
   const done = applyGc(state, plan, { now: later(1) });
   const k = byKey(done);
-  assert.deepEqual(done.items.map((i) => [i.key, i.status, i.removed]), [["1", "idle", true], ["2", "failed", false], ["3", "idle", true]]);
+  assert.deepEqual(done.items.map((item) => [item.key, item.status, item.removed]), [["1", "idle", true], ["2", "failed", false], ["3", "idle", true]]);
   assert.equal(k["2"].removable, false);
   assert.equal(k["2"].reasons.length, 1);
   assert.equal(k["2"].reasons[0].code, "remove-failed");
@@ -359,23 +374,25 @@ test.skipIf(rootUser)("apply: a directory that cannot be removed is reported as 
   assert.equal(done.bytes.removed, k["1"].bytes + k["3"].bytes, "the removed total covers only the removed ones");
   assert.ok(!existsSync(one.path));
   assert.ok(!existsSync(three.path));
-  assert.ok(existsSync(join(stuck, "held.txt")));
-  assert.deepEqual(readdirSync(join(two.paths.dir, "leases")), [`${two.lease.id}.json`], "the failed directory's leases are left alone");
-  assert.deepEqual(readdirSync(join(one.paths.dir, "leases")), []);
-  assert.deepEqual(readdirSync(join(three.paths.dir, "leases")), []);
+  assert.ok(existsSync(path.join(stuck, "held.txt")));
+  assert.deepEqual(readdirSync(path.join(two.paths.dir, "leases")), [`${two.lease.id}.json`], "the failed directory's leases are left alone");
+  assert.deepEqual(readdirSync(path.join(one.paths.dir, "leases")), []);
+  assert.deepEqual(readdirSync(path.join(three.paths.dir, "leases")), []);
 });
 
 test("plan: --repo narrows it, and idleDays must be a whole number", () => {
   const state = root();
   review(state, "1");
   review(state, "1", { repo: "acme/other" });
-  assert.deepEqual(planGc(state, { idleDays: 0, now: later(1), repo: "acme/other" }).items.map((i) => i.repo), ["acme/other"]);
+  assert.deepEqual(planGc(state, { idleDays: 0, now: later(1), repo: "acme/other" }).items.map((item) => item.repo), ["acme/other"]);
   assert.throws(() => planGc(state, { idleDays: -1 }), code(INVALID));
   assert.throws(() => planGc(state, { idleDays: 1.5 }), code(INVALID));
 });
 
+// A host API that answers every request with a pull request in this state.
+const api = (state, /** @type {string | null} */ merged_at = null) => () => ({ state, merged_at });
+
 test("pullState: merged, closed, open, a branch key, and a failed lookup", () => {
-  const api = (state, /** @type {string | null} */ merged_at = null) => () => ({ state, merged_at });
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("closed", "2026-01-01T00:00:00Z") }).state, "merged");
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("closed") }).state, "closed");
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("open") }).state, "open");
@@ -386,18 +403,22 @@ test("pullState: merged, closed, open, a branch key, and a failed lookup", () =>
 
 const BIN = new URL("../src/cli/main.mjs", import.meta.url).pathname;
 /**
- * @param {string} state
- * @param {string[]} args
- * @param {{ actor?: string, text?: boolean }} [options]
+ * Runs the command line against a state root, without the developer's own actor.
+ * @param {string} state The state root.
+ * @param {string[]} cliArguments The command and its options.
+ * @param {{ actor?: string, text?: boolean }} [options] The actor, and whether to ask for text output.
+ * @returns {{ status: number | null, json: any, stdout: string, stderr: string }} The exit status, the parsed JSON output if any, and the raw output.
  */
-function cli(state, args, { actor, text = false } = {}) {
-  const env = { ...process.env };
-  delete env.AGENT_REVIEW_ACTOR;
-  const r = spawnSync("node", [BIN, ...args, "--state", state, text ? "--text" : "--json", ...(actor ? ["--actor", actor] : [])], { encoding: "utf8", env });
+function cli(state, cliArguments, { actor, text = false } = {}) {
+  const environment = { ...process.env };
+  delete environment.AGENT_REVIEW_ACTOR;
+  const r = spawnSync("node", [BIN, ...cliArguments, "--state", state, text ? "--text" : "--json", ...(actor ? ["--actor", actor] : [])], { encoding: "utf8", env: environment });
   let json = null;
   try {
     json = JSON.parse(r.status === 0 ? r.stdout : r.stderr);
-  } catch {}
+  } catch {
+    // Text output, or no output: json stays null.
+  }
   return { status: r.status, json, stdout: r.stdout, stderr: r.stderr };
 }
 
@@ -411,18 +432,18 @@ test("the command line: a lease, workdirs, release, a dry run, and --apply with 
   const wd = cli(state, ["review", "workdir", ...K, "--lease-hours", "2"], { actor: AGENT });
   assert.equal(wd.status, 0, wd.stderr);
   assert.equal(wd.json.created, true);
-  writeFileSync(join(wd.json.path, "out.json"), "{}");
+  writeFileSync(path.join(wd.json.path, "out.json"), "{}");
 
   const list = cli(state, ["workdirs", "--offline", "--idle-days", "0"]);
   assert.equal(list.status, 0, list.stderr);
-  assert.deepEqual(list.json.items.map((i) => [i.key, i.status, i.removable]), [["7", "in-use", false]]);
+  assert.deepEqual(list.json.items.map((item) => [item.key, item.status, item.removable]), [["7", "in-use", false]]);
   const text = cli(state, ["workdirs", "--offline", "--idle-days", "0"], { text: true });
-  assert.match(text.stdout, /^1 work directory; gc may remove 0, 0 B\n  in-use +acme\/widgets 7 .* leased by agent:test until /);
+  assert.match(text.stdout, /^1 work directory; gc may remove 0, 0 B\n {2}in-use +acme\/widgets 7 .* leased by agent:test until /);
   assert.equal(cli(state, ["gc", "--offline", "--idle-days", "0"]).json.items[0].removable, false);
 
   assert.equal(cli(state, ["review", "workdir", ...K, "--release"], { actor: AGENT }).status, 2, "--release needs the lease");
-  const rel = cli(state, ["review", "workdir", ...K, "--release", "--lease", wd.json.lease.id], { actor: AGENT });
-  assert.deepEqual(rel.json, { released: true, lease: wd.json.lease.id });
+  const released = cli(state, ["review", "workdir", ...K, "--release", "--lease", wd.json.lease.id], { actor: AGENT });
+  assert.deepEqual(released.json, { released: true, lease: wd.json.lease.id });
 
   const dry = cli(state, ["gc", "--offline", "--idle-days", "0"]);
   assert.deepEqual([dry.json.applied, dry.json.items[0].status, dry.json.items[0].removable], [false, "idle", true]);
@@ -440,25 +461,25 @@ test("the command line: a lease, workdirs, release, a dry run, and --apply with 
   assert.ok(existsSync(reviewPaths(state, { repo: "acme/widgets", key: "7" }).log));
 });
 
-test.skipIf(rootUser)("the command line: gc --apply prints every directory and exits 1 when one could not be removed", ({ onTestFinished }) => {
+test.skipIf(isRootUser)("the command line: gc --apply prints every directory and exits 1 when one could not be removed", ({ onTestFinished }) => {
   const state = root();
-  const dirs = threeWithOneStuck(state);
-  onTestFinished(dirs.undo);
-  for (const d of [dirs.one, dirs.two, dirs.three]) releaseWorkdir(state, d.ref, { lease: d.lease.id, actor: AGENT });
+  const directories = threeWithOneStuck(state);
+  onTestFinished(directories.undo);
+  for (const d of [directories.one, directories.two, directories.three]) releaseWorkdir(state, d.ref, { lease: d.lease.id, actor: AGENT });
 
   const r = cli(state, ["gc", "--offline", "--idle-days", "0", "--apply"], { actor: "human:steve" });
   assert.equal(r.status, 1, r.stderr);
   const out = JSON.parse(r.stdout);
-  assert.deepEqual(out.items.map((i) => [i.key, i.status, i.removed]), [["1", "idle", true], ["2", "failed", false], ["3", "idle", true]]);
-  const err = JSON.parse(r.stderr).error;
-  assert.equal(err.code, "store/remove-failed");
-  assert.deepEqual(err.reasons.map((x) => [x.code, x.path]), [["remove-failed", dirs.two.path]]);
-  assert.ok(!existsSync(dirs.one.path));
-  assert.ok(!existsSync(dirs.three.path));
+  assert.deepEqual(out.items.map((item) => [item.key, item.status, item.removed]), [["1", "idle", true], ["2", "failed", false], ["3", "idle", true]]);
+  const error = JSON.parse(r.stderr).error;
+  assert.equal(error.code, "store/remove-failed");
+  assert.deepEqual(error.reasons.map((x) => [x.code, x.path]), [["remove-failed", directories.two.path]]);
+  assert.ok(!existsSync(directories.one.path));
+  assert.ok(!existsSync(directories.three.path));
 
   // Text output lists the failure with the others.
   const again = cli(state, ["gc", "--offline", "--idle-days", "0", "--apply"], { actor: "human:steve", text: true });
   assert.equal(again.status, 1);
-  assert.match(again.stdout, /^removed 0 work directories, 0 B; 1 failed\n  failed +acme\/widgets 2 .*may be partly removed/);
+  assert.match(again.stdout, /^removed 0 work directories, 0 B; 1 failed\n {2}failed +acme\/widgets 2 .*may be partly removed/);
   assert.match(again.stderr, /could not be removed/);
 });

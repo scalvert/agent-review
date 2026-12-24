@@ -26,11 +26,19 @@ import { REDUCER_VERSION, initialState, reduce } from "./reducer.mjs";
 
 // Every operation takes its inputs from a caller, a person or an agent, and
 // checks them itself, so their types here are loose. opId is optional.
-/** @typedef {{ actor?: any, opId?: any }} Caller */
+/**
+ * Who calls an operation, and the operation's ID.
+ * @typedef {{ actor?: any, opId?: any }} Caller
+ */
+/**
+ * What an operation returns: the state after it, whether it wrote anything,
+ * and the sequence numbers of its events.
+ * @typedef {{ state: any, changed: boolean, seqs?: number[] }} Mutation
+ */
 
 const MAX_ATTEMPTS = 8;
 // Dispositions that say a finding is not a problem.
-const CLEARING = ["wrong", "intended", "not-worth-it"];
+const CLEARING = new Set(["wrong", "intended", "not-worth-it"]);
 const ACTOR = /^(human|agent):[^\s]/;
 
 const reason = (code, message, extra = {}) => ({ code, message, ...extra });
@@ -41,18 +49,34 @@ const invalid = (message) => {
   throw new WorkflowError(INVALID, message);
 };
 
+/**
+ * Checks that an actor says whether it is a person or an agent.
+ * @param {any} actor The declared actor.
+ * @param {{ human?: boolean }} [options] Whether only a person may do this.
+ */
 function checkActor(actor, { human = false } = {}) {
   if (typeof actor !== "string" || !ACTOR.test(actor)) invalid(`actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`);
   if (human && !actor.startsWith("human:")) throw new WorkflowError(FORBIDDEN, `only a person can do this; ${actor} is not human:<name>`);
 }
 
+/**
+ * Checks that a model ID has the provider/model form.
+ * @param {any} model The model ID.
+ * @param {string} what What the model is, for the message.
+ */
 function checkModel(model, what) {
   if (typeof model !== "string" || !MODEL.test(model)) invalid(`${what} must be provider/model, such as anthropic/opus, or gateway/provider/model, got ${JSON.stringify(model)}`);
 }
 
-// Findings are named by number: a candidate number before the report, a
-// finding number after it (see numbers.mjs). Never by internal key.
+/**
+ * Checks a candidate or finding number. Findings are named by number: a
+ * candidate number before the report, a finding number after it (see
+ * numbers.mjs). Never by internal key.
+ * @param {any} n The number.
+ * @param {string} what What the number names, for the message.
+ */
 function checkNumber(n, what) {
+  // eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly refuse huge numbers that are checked against the review today
   if (!Number.isInteger(n) || n < 1) invalid(`${what} must be a number from 1, as the harness shows it, got ${JSON.stringify(n)}`);
 }
 
@@ -61,23 +85,51 @@ export const legacyRounds = (state) => state.legacy.reduce((n, l) => n + (l.revi
 
 const candidatesIn = (state, r) => state.findings.filter((f) => f.round === r.round);
 const numbered = (state) => state.findings.filter((f) => f.number !== null).map((f) => f.number);
-const listOf = (ns) => (ns.length ? ns.join(", ") : "none");
+// A finding instance: a file, and optionally a line in it.
+// eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly refuse huge line numbers that are accepted today
+const isPlace = (x) => x && typeof x === "object" && typeof x.file === "string" && x.file.trim().length > 0 && (x.line == null || (Number.isInteger(x.line) && x.line > 0));
+const listOf = (ns) => (ns.length > 0 ? ns.join(", ") : "none");
 
+/**
+ * The finding with a candidate number in a round; refused if there is none.
+ * @param {any} state The review state.
+ * @param {any} r The round.
+ * @param {number} n The candidate number.
+ * @returns {any} The finding.
+ */
 function candidateOf(state, r, n) {
-  const f = candidatesIn(state, r).find((x) => x.candidate === n);
-  if (!f) refuse(`no candidate ${n} in round ${r.round}`, [reason("unknown-candidate", `candidates in round ${r.round}: ${listOf(candidatesIn(state, r).map((x) => x.candidate))}`, { candidate: n })]);
+  const candidates = candidatesIn(state, r);
+  const f = candidates.find((x) => x.candidate === n);
+  if (!f) {
+    const known = listOf(candidates.map((x) => x.candidate));
+    refuse(`no candidate ${n} in round ${r.round}`, [reason("unknown-candidate", `candidates in round ${r.round}: ${known}`, { candidate: n })]);
+  }
   return f;
 }
 
+/**
+ * The finding with a report number; refused if there is none.
+ * @param {any} state The review state.
+ * @param {number} n The finding number.
+ * @returns {any} The finding.
+ */
 function findingOf(state, n) {
   const f = state.findings.find((x) => x.number === n);
-  if (!f) refuse(`no finding ${n}`, [reason("unknown-finding", `findings in this review: ${listOf(numbered(state))}`, { finding: n })]);
+  if (!f) {
+    const known = listOf(numbered(state));
+    refuse(`no finding ${n}`, [reason("unknown-finding", `findings in this review: ${known}`, { finding: n })]);
+  }
   return f;
 }
 
 export const activeRound = (state) => (state.round ? state.rounds[state.round] : null);
 
-// A string that parses as an https URL with a host, and has no whitespace.
+/**
+ * Whether a value is a string that parses as an https URL with a host, and
+ * has no whitespace.
+ * @param {unknown} url The value.
+ * @returns {boolean} True for such a URL.
+ */
 function isHttpsUrl(url) {
   if (typeof url !== "string" || /\s/.test(url)) return false;
   try {
@@ -88,6 +140,12 @@ function isHttpsUrl(url) {
   }
 }
 
+/**
+ * The active round, if it is in one of the given statuses; refused if not.
+ * @param {any} state The review state.
+ * @param {{ statuses: string[] }} options The statuses the step needs.
+ * @returns {any} The round.
+ */
 function liveRound(state, { statuses }) {
   const r = activeRound(state);
   if (!r) refuse("no review has started", [reason("not-started", "start a review first")]);
@@ -96,6 +154,11 @@ function liveRound(state, { statuses }) {
   return r;
 }
 
+/**
+ * Checks that the caller worked on the head the round is bound to.
+ * @param {any} r The round.
+ * @param {unknown} head The head the caller worked on.
+ */
 function checkHead(r, head) {
   if (head !== r.binding.head) {
     throw new WorkflowError(STALE, `this review is bound to ${r.binding.head}, but the caller worked on ${JSON.stringify(head)}`, [
@@ -105,17 +168,94 @@ function checkHead(r, head) {
 }
 
 /**
- * @param {string} root
- * @param {{ repo?: any, key?: any }} ref
- * @param {{ familyOf?: ((model: string) => string) | undefined }} [options]
+ * What still blocks moving from reviewing to verifying.
+ * @param {any} r The round.
+ * @returns {any[]} One reason per unmet requirement.
  */
-export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
-  const log = openLog(root, ref, { reducer: reduce, initial: initialState(), reducerVersion: REDUCER_VERSION });
+function coverageReasons(r) {
+  const out = [];
+  const ok = Object.values(r.runs).filter((x) => x.status === "ok");
+  for (const s of r.plan.slots) {
+    const run = r.runs[s.id];
+    if (run?.status === "ok" || Object.hasOwn(r.gaps, s.id)) continue;
+    if (run) out.push(reason(`run-${run.status}`, `slot ${s.id} (${s.lens}) ${run.status}: ${run.reason}; retry it, or a person accepts the gap`, { slot: s.id }));
+    else out.push(reason("run-missing", `slot ${s.id} (${s.lens}) has not run`, { slot: s.id }));
+  }
+  const requirements = r.plan.requirements;
+  if (ok.length < requirements.minReviewers) out.push(reason("too-few-reviewers", `${ok.length} successful reviewer runs; the policy needs ${requirements.minReviewers}`, { have: ok.length, need: requirements.minReviewers }));
+  const families = [...new Set(ok.map((x) => x.family))];
+  if (families.length < requirements.minFamilies) {
+    out.push(reason("too-few-families", `reviewers came from ${families.length} model famil${families.length === 1 ? "y" : "ies"} (${families.join(", ") || "none"}); the policy needs ${requirements.minFamilies}`, { have: families, need: requirements.minFamilies }));
+  }
+  return out;
+}
 
-  // Read, decide, append if nothing moved; otherwise read and decide again.
+/**
+ * Which findings the report includes, and what is still missing.
+ * @param {any} state The review state.
+ * @param {any} r The round.
+ * @returns {{ missing: any[], reported: string[], dropped: string[], escalate: any[] }} What blocks the report, and which findings it reports, drops and escalates.
+ */
+function reportPlan(state, r) {
+  const policy = r.policy.resolved;
+  const missing = [];
+  const reported = [];
+  const dropped = [];
+  const escalate = [];
+  for (const f of state.findings) {
+    if (f.round !== r.round || f.duplicateOf) continue;
+    const v = f.decisions["finding-verification"] ?? [];
+    const c = { candidate: f.candidate };
+    if (v.length === 0) {
+      missing.push(reason("unverified", `candidate ${f.candidate} has no verification`, c));
+      continue;
+    }
+    const labels = new Set(v.map((x) => x.label));
+    if (labels.size > 1) {
+      // A person settles the dispute, so the finding needs its severity,
+      // origin and triage first: if they say it is real, those decide what
+      // it blocks and who acts on it, and no decision can be recorded once
+      // the round is reported.
+      if (!f.decisions["finding-severity"]?.length) missing.push(reason("no-severity", `candidate ${f.candidate} is disputed and has no severity; rate it so a person can settle it`, c));
+      if (!f.decisions["finding-origin"]?.length) missing.push(reason("no-origin", `candidate ${f.candidate} is disputed and has no origin`, c));
+      if (!f.decisions["finding-triage"]?.length) missing.push(reason("no-triage", `candidate ${f.candidate} is disputed and has no triage`, c));
+      escalate.push({ finding: f.id, code: "verifiers-disagree", verdicts: v.map((x) => `${x.verifier.model}: ${x.label}`).join(", ") });
+      continue;
+    }
+    const isConfirmed = labels.has("confirmed") && Math.min(...v.map((x) => x.probability)) >= policy.thresholds.report;
+    if (!isConfirmed) {
+      dropped.push(f.id);
+      continue;
+    }
+    const sev = f.decisions["finding-severity"]?.at(-1)?.label;
+    if (!sev) missing.push(reason("no-severity", `candidate ${f.candidate} is confirmed but has no severity`, c));
+    if (!f.decisions["finding-origin"]?.length) missing.push(reason("no-origin", `candidate ${f.candidate} is confirmed but has no origin`, c));
+    // Triage decides who acts on the finding after the report, and no
+    // decision can be recorded once the round is reported.
+    if (!f.decisions["finding-triage"]?.length) missing.push(reason("no-triage", `candidate ${f.candidate} is confirmed but has no triage`, c));
+    if (sev === "blocker" && policy.independence.secondVerifierForBlockers && new Set(v.map((x) => x.verifier.model)).size < 2) {
+      missing.push(reason("second-verifier", `candidate ${f.candidate} is a blocker; the policy needs a second verifier from a different model`, c));
+    }
+    reported.push(f.id);
+  }
+  return { missing, reported, dropped, escalate };
+}
+
+/**
+ * Opens a review: its state, and the operations that move it on.
+ * @param {string} root The state root.
+ * @param {{ repo?: any, key?: any }} reference The review's repository and key.
+ * @param {{ familyOf?: ((model: string) => string) | undefined }} [options] How to tell a model's family from its ID.
+ * @returns {any} The review's operations, its read function and its log.
+ */
+export function openReview(root, reference, { familyOf = defaultFamily } = {}) {
+  const log = openLog(root, reference, { reducer: reduce, initial: initialState(), reducerVersion: REDUCER_VERSION });
+
   /**
-   * @param {(state: any) => any[]} decideEvents
-   * @param {{ opId?: any }} [options]
+   * Read, decide, append if nothing moved; otherwise read and decide again.
+   * @param {(state: any) => any[]} decideEvents Checks the state and returns the events to append.
+   * @param {{ opId?: any }} [options] The operation's ID, if it has one.
+   * @returns {Mutation} The state after, whether anything was written, and the events' sequence numbers.
    */
   function mutate(decideEvents, { opId } = {}) {
     for (let attempt = 1; ; attempt++) {
@@ -124,25 +264,28 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       // result, before any state check: the review may have moved on since,
       // and a retry of a step that succeeded must not be refused.
       if (opId !== undefined) {
-        const done = logged.filter((e) => e.op.id === opId);
-        if (done.length) return { state, changed: false, seqs: done.map((e) => e.seq) };
+        const done = logged.filter((event) => event.op.id === opId);
+        if (done.length > 0) return { state, changed: false, seqs: done.map((event) => event.seq) };
       }
       const events = decideEvents(structuredClone(state));
       if (events.length === 0) return { state, changed: false };
       try {
         const r = log.append(events, { expectSeq: seq, opId });
         return { state: r.state, changed: !r.duplicate, seqs: r.seqs };
-      } catch (e) {
-        if (e.code !== CONFLICT || attempt >= MAX_ATTEMPTS) throw e;
+      } catch (error) {
+        if (error.code !== CONFLICT || attempt >= MAX_ATTEMPTS) throw error;
       }
     }
   }
 
   const read = () => log.read().state;
 
-  // Bind a round to the exact revisions and policy, or confirm the bound
-  // one. Idempotent: the same inputs return the existing round.
-  /** @param {Caller & { git: any, targetRef?: any, head: any, lenses?: any, depth?: any, overrides?: any, userDepth?: any, suggestedDepth?: any, pastCap?: any }} args */
+  /**
+   * Bind a round to the exact revisions and policy, or confirm the bound
+   * one. Idempotent: the same inputs return the existing round.
+   * @param {Caller & { git: any, targetRef?: any, head: any, lenses?: any, depth?: any, overrides?: any, userDepth?: any, suggestedDepth?: any, pastCap?: any }} args A git adapter, the target and head, extra lenses, depth and policy overrides, and whether a person goes past the round cap.
+   * @returns {Mutation} The result.
+   */
   function start({ git, targetRef, head, lenses = [], depth: depthFlag = null, overrides = null, userDepth = null, suggestedDepth = "standard", pastCap = false, actor, opId }) {
     checkActor(actor);
     const tp = trustedPolicy({ git, targetRef, head });
@@ -157,7 +300,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     const slots = names.map((lens) => ({ id: lens, lens }));
     // Enough slots for both minimums: each family needs at least one run.
     const need = Math.max(policy.review.minReviewers, policy.independence.minFamilies);
-    for (let i = 2; slots.length < need; i++) slots.push({ id: `${names[0]}-${i}`, lens: names[0] });
+    for (let index = 2; slots.length < need; index++) slots.push({ id: `${names[0]}-${index}`, lens: names[0] });
 
     const binding = { target: tp.target, head: tp.head, mergeBase, policyDigest: resolved.effectiveDigest, policySourceDigest: tp.trusted.source.digest };
 
@@ -178,8 +321,8 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       // is a v1 retry at a head v1 had already reviewed.
       const prior = state.round + legacyRounds(state);
       const cap = policy.review.maxRounds;
-      const newCode = !r || r.binding.head !== binding.head;
-      if (newCode && prior >= cap) {
+      const isNewCode = !r || r.binding.head !== binding.head;
+      if (isNewCode && prior >= cap) {
         if (!pastCap) {
           refuse(`this change has had ${prior} review rounds; the policy allows ${cap}`, [
             reason("round-cap", `later rounds mostly find older problems, not new ones; consider stepping back from the approach. A person can start another round with --past-cap`, { rounds: prior, cap }),
@@ -195,7 +338,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
           binding,
           policy: { source: tp.trusted.source, effectiveDigest: resolved.effectiveDigest, overrides: resolved.overrides, warnings: tp.trusted.warnings, resolved: policy },
           depth,
-          pastCap: newCode && prior >= cap,
+          pastCap: isNewCode && prior >= cap,
           plan: {
             slots,
             requirements: { minReviewers: policy.review.minReviewers, minFamilies: policy.independence.minFamilies, requiredLenses: policy.review.requiredLenses },
@@ -206,22 +349,28 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       let n = state.escalations.length;
       for (const x of tp.escalations) events.push({ type: "escalation.raised", actor: "agent:harness", data: { id: `E${++n}`, round, code: x.code, message: x.message, path: x.path } });
       const hits = matchPaths(changedPaths, policy.escalation.paths).filter((h) => h.path !== tp.proposed?.path);
-      for (const path of [...new Set(hits.map((h) => h.path))]) {
-        const glob = hits.find((h) => h.path === path).glob;
+      const hitPaths = new Set(hits.map((h) => h.path));
+      for (const path of hitPaths) {
+        // Each path in hitPaths came from a hit.
+        const glob = /** @type {{ glob: string }} */ (hits.find((h) => h.path === path)).glob;
         events.push({ type: "escalation.raised", actor: "agent:harness", data: { id: `E${++n}`, round, code: "escalation-path", message: `${path} matches escalation.paths ${glob}; a person must review it`, path } });
       }
       return events;
     }, { opId });
   }
 
-  /** @param {Caller & { slot: any, status: any, model?: any, family?: any, runner?: any, inputsDigest?: any, findings?: any, reason?: any, head: any }} args */
+  /**
+   * Record one reviewer slot's run, and the findings it made.
+   * @param {Caller & { slot: any, status: any, model?: any, family?: any, runner?: any, inputsDigest?: any, findings?: any, reason?: any, head: any }} args The slot, how the run ended, the model and runner, its findings or the reason it failed, and the head it reviewed.
+   * @returns {Mutation} The result.
+   */
   function recordRun({ slot, status, model = null, family = null, runner = { kind: "attested", name: "unknown" }, inputsDigest = null, findings = [], reason: why = null, head, actor, opId }) {
     checkActor(actor);
     if (!RUN_STATUSES.includes(status)) invalid(`status must be one of ${RUN_STATUSES.join(", ")}, got ${JSON.stringify(status)}`);
     if (!RUNNER_KINDS.includes(runner?.kind)) invalid(`runner.kind must be one of ${RUNNER_KINDS.join(", ")}`);
     if (status === "ok") checkModel(model, "model");
     else if (typeof why !== "string" || !why.trim()) invalid(`a ${status} run needs a reason`);
-    if (status !== "ok" && findings.length) invalid(`a ${status} run cannot have findings`);
+    if (status !== "ok" && findings.length > 0) invalid(`a ${status} run cannot have findings`);
     if (!Array.isArray(findings)) invalid("findings must be a list");
     // A sparse list has holes that forEach skips and JSON cannot hold.
     if (Object.keys(findings).length !== findings.length) invalid("findings must not have empty slots");
@@ -235,37 +384,42 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       const record = { round: r.round, slot, lens: planned.lens, status, model, family: fam, runner, inputsDigest, reason: why, findings: findings.length, findingsDigest: digestOf(findings) };
       const prior = r.runs[slot];
       if (prior?.status === "ok") {
-        const same = prior.model === model && prior.findingsDigest === record.findingsDigest && prior.inputsDigest === inputsDigest;
-        if (same) return [];
+        const isSame = prior.model === model && prior.findingsDigest === record.findingsDigest && prior.inputsDigest === inputsDigest;
+        if (isSame) return [];
         refuse(`slot ${slot} already has a successful run`, [reason("slot-done", `slot ${slot} was recorded ok by ${prior.model}; a different result for the same slot is not accepted`)]);
       }
 
       const required = r.policy.resolved.evidence.finding;
       const problems = [];
-      findings.forEach((f, i) => {
+      for (const [index, f] of findings.entries()) {
         if (!f || typeof f !== "object") {
-          problems.push(reason("finding-shape", `finding ${i + 1} must be an object`));
-          return;
+          problems.push(reason("finding-shape", `finding ${index + 1} must be an object`));
+          continue;
         }
-        if (typeof f.title !== "string" || !f.title.trim()) problems.push(reason("finding-field", `finding ${i + 1}: title is required`, { index: i, field: "title" }));
+        if (typeof f.title !== "string" || !f.title.trim()) problems.push(reason("finding-field", `finding ${index + 1}: title is required`, { index, field: "title" }));
         for (const k of required) {
           const v = f[k];
-          const ok = k === "line" ? Number.isInteger(v) && v > 0 : typeof v === "string" && v.trim().length > 0;
-          if (!ok) problems.push(reason("finding-field", `finding ${i + 1}: ${k} is required by policy evidence.finding`, { index: i, field: k }));
+          // eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly refuse huge line numbers that are accepted today
+          const isOk = k === "line" ? Number.isInteger(v) && v > 0 : typeof v === "string" && v.trim().length > 0;
+          if (!isOk) problems.push(reason("finding-field", `finding ${index + 1}: ${k} is required by policy evidence.finding`, { index, field: k }));
         }
         // Optional fields that reports and history use. Checked when present.
-        const bad = (field, why) => problems.push(reason("finding-field", `finding ${i + 1}: ${field} ${why}`, { index: i, field }));
+        const bad = (field, why) => {
+          problems.push(reason("finding-field", `finding ${index + 1}: ${field} ${why}`, { index, field }));
+        };
         if (f.class != null && !(typeof f.class === "string" && /^[a-z][a-z0-9-]*$/.test(f.class))) bad("class", "must be a kebab-case name, such as missing-await");
         if (f.axiom != null && !(typeof f.axiom === "string" && f.axiom.trim())) bad("axiom", "must be a nonempty string");
-        const place = (x) => x && typeof x === "object" && typeof x.file === "string" && x.file.trim().length > 0 && (x.line == null || (Number.isInteger(x.line) && x.line > 0));
-        // Array.from turns holes into undefined, so a sparse list fails here.
-        if (f.instances != null && !(Array.isArray(f.instances) && Array.from(f.instances).every(place))) {
+        // Spreading turns holes into undefined, so a sparse list fails here.
+        if (f.instances != null && !(Array.isArray(f.instances) && [...f.instances].every((x) => isPlace(x)))) {
           bad("instances", "must be a list of { file, line }");
         }
-      });
-      if (problems.length) refuse("findings are missing required evidence", problems);
+      }
+      if (problems.length > 0) refuse("findings are missing required evidence", problems);
 
-      /** @type {any[]} */
+      /**
+       * The run, then each finding it made.
+       * @type {any[]}
+       */
       const events = [{ type: "run.recorded", actor, data: record }];
       let n = state.findings.length;
       let candidate = candidatesIn(state, r).length;
@@ -288,54 +442,48 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
-  /** @param {Caller & { slot: any, reason: any }} args */
+  /**
+   * A person accepts that a slot has no successful run.
+   * @param {Caller & { slot: any, reason: any }} args The slot and why the gap is acceptable.
+   * @returns {Mutation} The result.
+   */
   function acceptGap({ slot, reason: why, actor, opId }) {
     checkActor(actor, { human: true });
     if (typeof why !== "string" || !why.trim()) invalid("accepting a gap needs a reason");
     return mutate((state) => {
       const r = liveRound(state, { statuses: ["reviewing"] });
-      if (!r.plan.slots.some((s) => s.id === slot)) refuse(`no slot ${JSON.stringify(slot)}`, [reason("unknown-slot", `slots: ${r.plan.slots.map((s) => s.id).join(", ")}`)]);
+      if (r.plan.slots.every((s) => s.id !== slot)) refuse(`no slot ${JSON.stringify(slot)}`, [reason("unknown-slot", `slots: ${r.plan.slots.map((s) => s.id).join(", ")}`)]);
       if (r.runs[slot]?.status === "ok") refuse(`slot ${slot} ran successfully`, [reason("no-gap", `slot ${slot} has no gap to accept`)]);
-      if (r.gaps[slot]) return [];
+      if (Object.hasOwn(r.gaps, slot)) return [];
       return [{ type: "gap.accepted", actor, data: { round: r.round, slot, reason: why } }];
     }, { opId });
   }
 
-  // What still blocks moving from reviewing to verifying.
-  function coverageReasons(r) {
-    const out = [];
-    const ok = Object.values(r.runs).filter((x) => x.status === "ok");
-    for (const s of r.plan.slots) {
-      const run = r.runs[s.id];
-      if (run?.status === "ok" || r.gaps[s.id]) continue;
-      if (!run) out.push(reason("run-missing", `slot ${s.id} (${s.lens}) has not run`, { slot: s.id }));
-      else out.push(reason(`run-${run.status}`, `slot ${s.id} (${s.lens}) ${run.status}: ${run.reason}; retry it, or a person accepts the gap`, { slot: s.id }));
-    }
-    const req = r.plan.requirements;
-    if (ok.length < req.minReviewers) out.push(reason("too-few-reviewers", `${ok.length} successful reviewer runs; the policy needs ${req.minReviewers}`, { have: ok.length, need: req.minReviewers }));
-    const families = [...new Set(ok.map((x) => x.family))];
-    if (families.length < req.minFamilies) {
-      out.push(reason("too-few-families", `reviewers came from ${families.length} model famil${families.length === 1 ? "y" : "ies"} (${families.join(", ") || "none"}); the policy needs ${req.minFamilies}`, { have: families, need: req.minFamilies }));
-    }
-    return out;
-  }
-
-  /** @param {Caller} args */
+  /**
+   * Move the round from reviewing to verifying, once the panel is complete.
+   * @param {Caller} args The caller.
+   * @returns {Mutation} The result.
+   */
   function advance({ actor, opId }) {
     checkActor(actor);
     return mutate((state) => {
       const r = liveRound(state, { statuses: ["reviewing"] });
       const reasons = coverageReasons(r);
-      if (reasons.length) refuse("the panel is not complete", reasons);
+      if (reasons.length > 0) refuse("the panel is not complete", reasons);
       return [{ type: "review.advanced", actor, data: { round: r.round, to: "verifying" } }];
     }, { opId });
   }
 
-  /** @param {Caller & { candidate: any, kind: any, label: any, probability: any, rationale?: any, verifier: any, head: any }} args */
+  /**
+   * Record a verifier's decision on a candidate: whether it is real, or its
+   * severity, origin or triage.
+   * @param {Caller & { candidate: any, kind: any, label: any, probability: any, rationale?: any, verifier: any, head: any }} args The candidate, the kind of decision and its label, the verifier's confidence and rationale, the verifier, and the head.
+   * @returns {Mutation} The result.
+   */
   function decide({ candidate, kind, label, probability, rationale = null, verifier, head, actor, opId }) {
     checkActor(actor);
     checkNumber(candidate, "candidate");
-    if (!DECISION_KINDS[kind]) invalid(`kind must be one of ${Object.keys(DECISION_KINDS).join(", ")}, got ${JSON.stringify(kind)}`);
+    if (!Object.hasOwn(DECISION_KINDS, kind)) invalid(`kind must be one of ${Object.keys(DECISION_KINDS).join(", ")}, got ${JSON.stringify(kind)}`);
     if (!DECISION_KINDS[kind].includes(label)) invalid(`${kind} label must be one of ${DECISION_KINDS[kind].join(", ")}, got ${JSON.stringify(label)}`);
     if (typeof probability !== "number" || !(probability >= 0 && probability <= 1)) invalid(`probability must be from 0 to 1, got ${JSON.stringify(probability)}`);
     checkModel(verifier?.model, "verifier.model");
@@ -362,7 +510,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       // verification that is this verifier's own answer; for the other kinds
       // it is the latest decision, so changing a label and changing it back
       // is recorded, not dropped.
-      if (kind === "finding-verification" ? earlier.some(same) : same(earlier.at(-1))) return [];
+      if (kind === "finding-verification" ? earlier.some((x) => same(x)) : same(earlier.at(-1))) return [];
       // Every judgment about a finding, not only verification, comes from a
       // model independent of its author. Otherwise the author could rate its
       // own finding a nit, or triage away a judgment call.
@@ -372,18 +520,19 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       } else if (independence === "family" && fam === f.author.family) {
         problems.push(reason("verifier-not-independent", `${verifier.model} is in the author's family (${fam}); the policy needs a model from another family for the ${kind} decision`, { author: f.author, verifier: decision.verifier }));
       }
-      if (kind === "finding-verification") {
-        if (earlier.some((x) => x.verifier.model === verifier.model)) {
+      if (kind === "finding-verification" && earlier.some((x) => x.verifier.model === verifier.model)) {
           problems.push(reason("verifier-repeated", `${verifier.model} already verified candidate ${candidate}; a second verification needs a different model`));
         }
-      }
-      if (problems.length) refuse(`the ${kind} decision on candidate ${candidate} was not recorded`, problems);
+      if (problems.length > 0) refuse(`the ${kind} decision on candidate ${candidate} was not recorded`, problems);
       return [{ type: "decision.recorded", actor, data: decision }];
     }, { opId });
   }
 
-  // Mark candidates as duplicates of a primary candidate, by candidate number.
-  /** @param {Caller & { into: any, duplicates: any }} args */
+  /**
+   * Mark candidates as duplicates of a primary candidate, by candidate number.
+   * @param {Caller & { into: any, duplicates: any }} args The primary candidate and its duplicates.
+   * @returns {Mutation} The result.
+   */
   function merge({ into, duplicates, actor, opId }) {
     checkActor(actor);
     checkNumber(into, "into");
@@ -402,74 +551,37 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
         const f = inRound(n);
         if (!f) problems.push(unknown(n));
         else if (n === into) problems.push(reason("self-merge", `candidate ${n} cannot be merged into itself`, { candidate: n }));
-        else if (Object.keys(f.decisions).length) problems.push(reason("has-decisions", `candidate ${n} already has decisions; merge duplicates before verifying`, { candidate: n }));
+        else if (Object.keys(f.decisions).length > 0) problems.push(reason("has-decisions", `candidate ${n} already has decisions; merge duplicates before verifying`, { candidate: n }));
       }
-      if (problems.length) refuse("the merge was not recorded", problems);
-      const todo = duplicates.map(inRound).filter((f) => f.duplicateOf !== primary.id).map((f) => f.id);
-      return todo.length ? [{ type: "finding.merged", actor, data: { round: r.round, into: primary.id, ids: [...new Set(todo)] } }] : [];
+      if (problems.length > 0) refuse("the merge was not recorded", problems);
+      const todo = duplicates.map((n) => inRound(n)).filter((f) => f.duplicateOf !== primary.id).map((f) => f.id);
+      return todo.length > 0 ? [{ type: "finding.merged", actor, data: { round: r.round, into: primary.id, ids: [...new Set(todo)] } }] : [];
     }, { opId });
   }
 
-  // Which findings the report includes, and what is still missing.
-  function reportPlan(state, r) {
-    const policy = r.policy.resolved;
-    const missing = [];
-    const reported = [];
-    const dropped = [];
-    const escalate = [];
-    for (const f of state.findings.filter((x) => x.round === r.round && !x.duplicateOf)) {
-      const v = f.decisions["finding-verification"] ?? [];
-      const c = { candidate: f.candidate };
-      if (v.length === 0) {
-        missing.push(reason("unverified", `candidate ${f.candidate} has no verification`, c));
-        continue;
-      }
-      const labels = new Set(v.map((x) => x.label));
-      if (labels.size > 1) {
-        // A person settles the dispute, so the finding needs its severity,
-        // origin and triage first: if they say it is real, those decide what
-        // it blocks and who acts on it, and no decision can be recorded once
-        // the round is reported.
-        if (!f.decisions["finding-severity"]?.length) missing.push(reason("no-severity", `candidate ${f.candidate} is disputed and has no severity; rate it so a person can settle it`, c));
-        if (!f.decisions["finding-origin"]?.length) missing.push(reason("no-origin", `candidate ${f.candidate} is disputed and has no origin`, c));
-        if (!f.decisions["finding-triage"]?.length) missing.push(reason("no-triage", `candidate ${f.candidate} is disputed and has no triage`, c));
-        escalate.push({ finding: f.id, code: "verifiers-disagree", verdicts: v.map((x) => `${x.verifier.model}: ${x.label}`).join(", ") });
-        continue;
-      }
-      const confirmed = labels.has("confirmed") && Math.min(...v.map((x) => x.probability)) >= policy.thresholds.report;
-      if (!confirmed) {
-        dropped.push(f.id);
-        continue;
-      }
-      const sev = f.decisions["finding-severity"]?.at(-1)?.label;
-      if (!sev) missing.push(reason("no-severity", `candidate ${f.candidate} is confirmed but has no severity`, c));
-      if (!f.decisions["finding-origin"]?.length) missing.push(reason("no-origin", `candidate ${f.candidate} is confirmed but has no origin`, c));
-      // Triage decides who acts on the finding after the report, and no
-      // decision can be recorded once the round is reported.
-      if (!f.decisions["finding-triage"]?.length) missing.push(reason("no-triage", `candidate ${f.candidate} is confirmed but has no triage`, c));
-      if (sev === "blocker" && policy.independence.secondVerifierForBlockers && new Set(v.map((x) => x.verifier.model)).size < 2) {
-        missing.push(reason("second-verifier", `candidate ${f.candidate} is a blocker; the policy needs a second verifier from a different model`, c));
-      }
-      reported.push(f.id);
-    }
-    return { missing, reported, dropped, escalate };
-  }
-
-  /** @param {Caller} args */
+  /**
+   * Write the round's report, raising an escalation for each disputed finding.
+   * @param {Caller} args The caller.
+   * @returns {Mutation} The result.
+   */
   function report({ actor, opId }) {
     checkActor(actor);
     return mutate((state) => {
       const r = liveRound(state, { statuses: ["verifying"] });
       const p = reportPlan(state, r);
-      if (p.missing.length) refuse("the report is not ready", p.missing);
+      if (p.missing.length > 0) refuse("the report is not ready", p.missing);
       const escalated = p.escalate.map((x) => x.finding);
       // Reported and disputed findings get their numbers now, so the person
       // settling a dispute and the report name findings the same way.
       const numbers = numberReport(state, [...p.reported, ...escalated]);
-      const numberOf = (id) => numbers.find((x) => x.finding === id).n;
+      // Every escalated finding was numbered above.
+      const numberOf = (id) => /** @type {{ n: number }} */ (numbers.find((x) => x.finding === id)).n;
       let n = state.escalations.length;
       const open = new Set(state.escalations.filter((x) => x.round === r.round && x.finding).map((x) => x.finding));
-      /** @type {any[]} */
+      /**
+       * An escalation for each new dispute, then the report.
+       * @type {any[]}
+       */
       const events = p.escalate.filter((x) => !open.has(x.finding)).map((x) => {
         const f = state.findings.find((y) => y.id === x.finding);
         const message = `verifiers disagree on finding ${numberOf(x.finding)}, ${f.title} (${x.verdicts}); a person decides whether it is real`;
@@ -485,7 +597,11 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
-  /** @param {Caller & { id: any, decision: any, reason: any }} args */
+  /**
+   * A person approves or rejects an escalation.
+   * @param {Caller & { id: any, decision: any, reason: any }} args The escalation, approve or reject, and why.
+   * @returns {Mutation} The result.
+   */
   function resolveEscalation({ id, decision, reason: why, actor, opId }) {
     checkActor(actor, { human: true });
     if (!["approve", "reject"].includes(decision)) invalid(`decision must be approve or reject, got ${JSON.stringify(decision)}`);
@@ -504,11 +620,14 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
-  // Record what became of a reported finding, from this round or an earlier
-  // one: a follow-up round is often where an older finding turns out fixed.
-  // A finding triaged needs-judgment is a person's call, so only a person can
-  // dispose of it.
-  /** @param {Caller & { finding: any, as: any, note?: any }} args */
+  /**
+   * Record what became of a reported finding, from this round or an earlier
+   * one: a follow-up round is often where an older finding turns out fixed.
+   * A finding triaged needs-judgment is a person's call, so only a person can
+   * dispose of it.
+   * @param {Caller & { finding: any, as: any, note?: any }} args The finding number, its disposition, and a note.
+   * @returns {Mutation} The result.
+   */
   function dispose({ finding: number, as, note = null, actor, opId }) {
     checkActor(actor);
     checkNumber(number, "finding");
@@ -531,15 +650,18 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       // independent verification, so only a person can do it.
       const disqualifying = r.policy.resolved.actions?.merge?.disqualifying ?? ["blocker", "should-fix"];
       const sev = f.decisions["finding-severity"]?.at(-1)?.label ?? null;
-      if (CLEARING.includes(as) && (sev === null || disqualifying.includes(sev))) checkActor(actor, { human: true });
+      if (CLEARING.has(as) && (sev === null || disqualifying.includes(sev))) checkActor(actor, { human: true });
       if (f.disposition?.as === as && f.disposition?.note === note) return [];
       return [{ type: "finding.disposed", actor, data: { round: f.round, finding, as, note } }];
     }, { opId });
   }
 
-  // Classify the change as a whole, such as deps-patch or feature. A
-  // classification is evidence for the merge policy, never permission.
-  /** @param {Caller & { category: any, probability: any, rationale?: any, classifier: any, head: any }} args */
+  /**
+   * Classify the change as a whole, such as deps-patch or feature. A
+   * classification is evidence for the merge policy, never permission.
+   * @param {Caller & { category: any, probability: any, rationale?: any, classifier: any, head: any }} args The category, the classifier's confidence and rationale, the classifier, and the head.
+   * @returns {Mutation} The result.
+   */
   function classify({ category, probability, rationale = null, classifier, head, actor, opId }) {
     checkActor(actor);
     if (!CATEGORIES.includes(category)) invalid(`category must be one of ${CATEGORIES.join(", ")}, got ${JSON.stringify(category)}`);
@@ -561,9 +683,12 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
-  // Record the host's review thread that carries a finding, such as a GitHub
-  // pull request comment, so replies in that thread can be traced back to it.
-  /** @param {Caller & { finding: any, thread: any, url?: any }} args */
+  /**
+   * Record the host's review thread that carries a finding, such as a GitHub
+   * pull request comment, so replies in that thread can be traced back to it.
+   * @param {Caller & { finding: any, thread: any, url?: any }} args The finding number, the thread's ID, and its URL.
+   * @returns {Mutation} The result.
+   */
   function link({ finding: number, thread, url = null, actor, opId }) {
     checkActor(actor);
     checkNumber(number, "finding");
