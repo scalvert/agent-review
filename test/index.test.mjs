@@ -10,13 +10,35 @@ test("the reported version is the package's version", () => {
   assert.equal(api.VERSION, packageJson.version);
 });
 
+// The exports point at the build in dist/. These tests run the sources, so
+// each export maps back to the file tsup builds it from. `npm run
+// test:package` checks the built and installed package itself.
+/**
+ * The source file an export's built file comes from.
+ * @param {string} built The export's path in dist/, such as ./dist/cli/run.js.
+ * @returns {string} The source path, such as ../src/cli/run.mjs.
+ */
+function sourceOf(built) {
+  const match = /^\.\/dist\/(.+)\.js$/.exec(built);
+  assert.ok(match, `${built} is not a .js file in dist/`);
+  return `../src/${match[1]}.mjs`;
+}
+
 test('every exported entry point loads', async () => {
   for (const [name, entry] of Object.entries(packageJson.exports)) {
-    const exported = await import(new URL(`../${entry}`, import.meta.url).href);
+    assert.equal(entry.types, entry.import.replace(/\.js$/, '.d.ts'), name);
+    const exported = await import(new URL(sourceOf(entry.import), import.meta.url).href);
     assert.ok(Object.keys(exported).length > 0, name);
   }
-  const cli = await import('agent-review/cli');
+  const cli = await import(
+    new URL(sourceOf(packageJson.exports['./cli'].import), import.meta.url).href
+  );
   assert.equal(typeof cli.main, 'function', 'consumers run the CLI in process');
+});
+
+test('the bin is built from the bin source', () => {
+  assert.equal(packageJson.bin['agent-review'], 'dist/cli/main.js');
+  assert.equal(sourceOf(`./${packageJson.bin['agent-review']}`), '../src/cli/main.mjs');
 });
 
 test('importing the CLI runs nothing, even from a script named like the bin', () => {
