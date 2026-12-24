@@ -1,0 +1,34 @@
+# Context
+
+You are working in the agent-review repository, on a branch of its own. Read
+`AGENTS.md` first and follow it, including its "Ask first" and "Never" sections.
+If the issue needs something AGENTS.md says to ask about, stop and say so
+instead of doing it.
+
+Recent commits:
+
+!`git log --oneline -10`
+
+# Task
+
+Implement GitHub issue #{{ISSUE_NUMBER}}: {{ISSUE_TITLE}}
+
+{{ISSUE_BODY}}
+
+Work only on this issue. Do not start the next step in the series.
+
+# Rules
+
+- Commit your work in small commits with clear messages.
+- Before each commit, run every check the repository has: `npm test`, and
+  `npm run typecheck`, `npm run lint` and `npm run format:check` where those
+  scripts exist. Fix what fails. Do not weaken a test to make it pass.
+- Never push, merge, tag, publish or open a pull request. Do not edit
+  `.sandcastle/`.
+- Use version ranges for dependencies, not exact pins.
+
+# Done
+
+When the issue's "Done when" line is true and everything is committed, output
+<promise>COMPLETE</promise>. If you are blocked, explain why and do not output
+the signal.
