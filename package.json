@@ -6,17 +6,17 @@
   "type": "module",
   "license": "MIT",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "exports": {
-    ".": "./src/index.mjs",
-    "./adapters/git": "./src/adapters/git.mjs",
-    "./adapters/github": "./src/adapters/github.mjs",
-    "./adapters/npm": "./src/adapters/npm.mjs",
-    "./cli": "./src/cli/run.mjs"
+    ".": "./src/index.ts",
+    "./adapters/git": "./src/adapters/git.ts",
+    "./adapters/github": "./src/adapters/github.ts",
+    "./adapters/npm": "./src/adapters/npm.ts",
+    "./cli": "./src/cli/run.ts"
   },
   "bin": {
-    "agent-review": "src/cli/main.mjs"
+    "agent-review": "src/cli/main.ts"
   },
   "files": [
     "src",

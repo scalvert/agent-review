@@ -6,11 +6,6 @@
     "moduleResolution": "NodeNext",
     "types": ["node"],
     "strict": true,
-    // The sources are still JavaScript with no type annotations, so every
-    // parameter is an implicit any and every catch binding is unknown. The
-    // move to TypeScript (#17) adds the types; turn both back on there.
-    "noImplicitAny": false,
-    "useUnknownInCatchVariables": false,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
@@ -18,13 +13,16 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
     "isolatedModules": true,
+    // Node runs the .ts sources directly by stripping their types, so imports
+    // name .ts files and the code uses only syntax that can be erased.
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "noEmit": true,
-    "allowJs": true,
-    "checkJs": true
+    "noEmit": true
   },
   "include": ["src/**/*", "test/**/*", "vitest.config.ts"]
 }

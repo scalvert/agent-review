@@ -73,9 +73,9 @@ The facts come from adapters, observed at decision time:
 
 | Fact | Source |
 |---|---|
-| `head`, `author`, `commits`, `changedPaths`, `checks`, `approvals`, `branchProtection`, `target` | `githubFacts()` in `src/adapters/github.mjs`. It only reads, through `gh api`. |
+| `head`, `author`, `commits`, `changedPaths`, `checks`, `approvals`, `branchProtection`, `target` | `githubFacts()` in `src/adapters/github.ts`. It only reads, through `gh api`. |
 | `mergeBase`, `policyDigest` | `localFacts()`: the merge base of the target's tip and the head, and the trusted policy's digest with the round's own overrides |
-| `dependencyChanges` | `npmDependencyChanges()` in `src/adapters/npm.mjs`, from the lockfile diff |
+| `dependencyChanges` | `npmDependencyChanges()` in `src/adapters/npm.ts`, from the lockfile diff |
 
 Required checks include both check runs and commit statuses. An approval counts only if it is the reviewer's latest review, is for the current head, and the reviewer has write, maintain or admin permission. An approval whose permission cannot be read does not count.
 

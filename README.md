@@ -52,7 +52,7 @@ agent-review review next --repo acme/widgets --key 7
 npm test
 ```
 
-Node 22 or later. The package has no runtime dependencies. See [AGENTS.md](AGENTS.md) for the rules contributors and agents follow.
+Node 22.18 or later, which runs TypeScript without a build step. The package has no runtime dependencies. See [AGENTS.md](AGENTS.md) for the rules contributors and agents follow.
 
 ## License
 
