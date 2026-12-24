@@ -25,6 +25,13 @@
     "README.md"
   ],
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "sandcastle": "tsx .sandcastle/main.ts",
+    "factory": "tsx .sandcastle/factory.ts",
+    "review-pr": "tsx .sandcastle/review.ts"
+  },
+  "devDependencies": {
+    "@ai-hero/sandcastle": "^0.20.0",
+    "tsx": "^4.23.16"
   }
 }
