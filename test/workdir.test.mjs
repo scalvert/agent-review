@@ -1,7 +1,7 @@
 // Work directories, leases and gc: scratch space per review, a status that
 // says whether it is in use, and removal only of what is done or idle,
 // never with git work inside and never with the review's history.
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -340,10 +340,11 @@ function threeWithOneStuck(state) {
 }
 const rootUser = process.getuid?.() === 0;
 
-test("apply: a directory that cannot be removed is reported as failed, and the others still go", { skip: rootUser && "root can remove a read-only directory" }, (t) => {
+// Root can remove a read-only directory, so these two cannot fail as root.
+test.skipIf(rootUser)("apply: a directory that cannot be removed is reported as failed, and the others still go", ({ onTestFinished }) => {
   const state = root();
   const { one, two, three, stuck, undo } = threeWithOneStuck(state);
-  t.after(undo);
+  onTestFinished(undo);
   const plan = planGc(state, { idleDays: 0, now: later(1) });
   assert.deepEqual(plan.items.map((i) => [i.key, i.removable]), [["1", true], ["2", true], ["3", true]]);
 
@@ -439,10 +440,10 @@ test("the command line: a lease, workdirs, release, a dry run, and --apply with 
   assert.ok(existsSync(reviewPaths(state, { repo: "acme/widgets", key: "7" }).log));
 });
 
-test("the command line: gc --apply prints every directory and exits 1 when one could not be removed", { skip: rootUser && "root can remove a read-only directory" }, (t) => {
+test.skipIf(rootUser)("the command line: gc --apply prints every directory and exits 1 when one could not be removed", ({ onTestFinished }) => {
   const state = root();
   const dirs = threeWithOneStuck(state);
-  t.after(dirs.undo);
+  onTestFinished(dirs.undo);
   for (const d of [dirs.one, dirs.two, dirs.three]) releaseWorkdir(state, d.ref, { lease: d.lease.id, actor: AGENT });
 
   const r = cli(state, ["gc", "--offline", "--idle-days", "0", "--apply"], { actor: "human:steve" });

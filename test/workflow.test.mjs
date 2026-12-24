@@ -1,5 +1,5 @@
 // The review lifecycle, against the acceptance tests in the plan.
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";

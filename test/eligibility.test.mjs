@@ -1,6 +1,6 @@
 // Merge eligibility and the merge boundary. One fully eligible case, then
 // each test breaks exactly one fact and checks the exact reason.
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
