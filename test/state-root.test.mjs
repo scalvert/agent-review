@@ -1,6 +1,6 @@
 // The command line's state root follows the v1 tools' lookup, so existing
 // ledgers are found; the library default stays portable.
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
