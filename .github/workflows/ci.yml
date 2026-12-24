@@ -9,15 +9,28 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jdx/mise-action@v2
+      - run: npm ci
+      - run: npm run typecheck
+
   test:
+    name: test (${{ matrix.os }}, node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        node: [22, 24]
     runs-on: ${{ matrix.os }}
+    env:
+      # Overrides the Node version that mise.toml pins.
+      MISE_NODE_VERSION: ${{ matrix.node }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
+      - uses: jdx/mise-action@v2
+      - run: node --version
+      - run: npm ci
       - run: npm test
