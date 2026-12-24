@@ -39,7 +39,10 @@ export const WORKDIR_STATUSES = ['in-use', 'protected', 'in-review', 'paused', '
 const DAY_MS = 86_400_000;
 const IN_REVIEW = new Set(['reviewing', 'verifying']);
 
-const days = (ms) => Math.floor(ms / DAY_MS);
+// Whole days elapsed. Activity a moment after now counts as zero days, not -1:
+// now is whole milliseconds while mtimeMs is fractional, so a file written in
+// the same millisecond that now was read can look newer than now.
+const days = (ms) => Math.max(0, Math.floor(ms / DAY_MS));
 const relativePath = (base, p) => path.relative(base, p) || '.';
 
 /**

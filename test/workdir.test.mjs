@@ -379,6 +379,20 @@ test('checking a clone does not rewrite its index, so planning neither moves its
   assert.ok(!existsSync(workPath));
 });
 
+test('activity a moment after now counts as zero idle days, not as under the threshold', () => {
+  // Date.now() is whole milliseconds and mtimeMs is fractional, so a file
+  // written in the same millisecond that now is read can look newer than now.
+  const state = root();
+  const { ref, lease } = review(state, '1');
+  releaseWorkdir(state, ref, { lease: lease.id, actor: AGENT });
+  const [first] = planGc(state, { idleDays: 0 }).items;
+  const now = Date.parse(first.lastActivityAt) - 1;
+
+  const [item] = planGc(state, { idleDays: 0, now }).items;
+  assert.deepEqual(status(item), ['idle', true, 'idle']);
+  assert.equal(item.idleDays, 0);
+});
+
 test('a linked worktree on a branch can go; one with commits only its HEAD has is protected', () => {
   const state = root();
   const mainParent = mkdtempSync(path.join(tmpdir(), 'gc-main-'));
