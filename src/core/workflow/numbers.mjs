@@ -13,7 +13,7 @@
 // command takes it and no output shows it.
 
 // Report sections, in report order.
-export const SECTIONS = ["blockers", "should-fix", "pre-existing", "smaller", "unrated"];
+export const SECTIONS = ['blockers', 'should-fix', 'pre-existing', 'smaller', 'unrated'];
 
 // Where a finding goes in the report, from its latest severity and origin.
 // Only an introduced finding can be a blocker: a missed or pre-existing
@@ -24,29 +24,29 @@ export const SECTIONS = ["blockers", "should-fix", "pre-existing", "smaller", "u
  * @returns {{ severity: string | null, origin: string, cappedFrom: string | null, section: string }} Its effective severity, origin and report section.
  */
 export function placement(f) {
-  const severity = f.decisions["finding-severity"]?.at(-1)?.label ?? null;
-  const origin = f.decisions["finding-origin"]?.at(-1)?.label ?? "introduced";
-  const isCapped = severity === "blocker" && origin !== "introduced";
-  const effective = isCapped ? "should-fix" : severity;
+  const severity = f.decisions['finding-severity']?.at(-1)?.label ?? null;
+  const origin = f.decisions['finding-origin']?.at(-1)?.label ?? 'introduced';
+  const isCapped = severity === 'blocker' && origin !== 'introduced';
+  const effective = isCapped ? 'should-fix' : severity;
   let section;
   switch (effective) {
-    case "blocker": {
-      section = "blockers";
+    case 'blocker': {
+      section = 'blockers';
       break;
     }
-    case "should-fix": {
-      section = origin === "pre-existing" ? "pre-existing" : "should-fix";
+    case 'should-fix': {
+      section = origin === 'pre-existing' ? 'pre-existing' : 'should-fix';
       break;
     }
     case null: {
-      section = "unrated";
+      section = 'unrated';
       break;
     }
     default: {
-      section = "smaller";
+      section = 'smaller';
     }
   }
-  return { severity: effective, origin, cappedFrom: isCapped ? "blocker" : null, section };
+  return { severity: effective, origin, cappedFrom: isCapped ? 'blocker' : null, section };
 }
 
 // A plain comparison, so the order is the same in every locale.
@@ -66,7 +66,13 @@ export function numberReport(state, ids) {
   let n = Math.max(0, ...state.findings.map((f) => f.number ?? 0));
   return ids
     .map((id) => state.findings.find((f) => f.id === id))
-    .toSorted((a, b) => order(a) - order(b) || cmp(String(a.file ?? ""), String(b.file ?? "")) || (a.line ?? 0) - (b.line ?? 0) || a.candidate - b.candidate)
+    .toSorted(
+      (a, b) =>
+        order(a) - order(b) ||
+        cmp(String(a.file ?? ''), String(b.file ?? '')) ||
+        (a.line ?? 0) - (b.line ?? 0) ||
+        a.candidate - b.candidate
+    )
     .map((f) => ({ n: ++n, finding: f.id, section: placement(f).section }));
 }
 
@@ -80,7 +86,9 @@ export function publicReport(state, report) {
   if (!report) return null;
   const by = new Map(state.findings.map((f) => [f.id, f]));
   return {
-    findings: report.numbers.filter((x) => report.reported.includes(x.finding)).map((x) => ({ n: x.n, section: x.section })),
+    findings: report.numbers
+      .filter((x) => report.reported.includes(x.finding))
+      .map((x) => ({ n: x.n, section: x.section })),
     disputed: report.numbers.filter((x) => report.escalated.includes(x.finding)).map((x) => x.n),
     dropped: report.dropped.map((id) => by.get(id).candidate),
     coverage: report.coverage,
@@ -97,12 +105,16 @@ export function publicReport(state, report) {
 export function publicState(state) {
   const s = structuredClone(state);
   const by = new Map(state.findings.map((f) => [f.id, f]));
-  for (const r of Object.values(s.rounds)) r.report = publicReport(state, state.rounds[r.round].report);
+  for (const r of Object.values(s.rounds))
+    r.report = publicReport(state, state.rounds[r.round].report);
   s.findings = s.findings.map(({ duplicateOf, ...f }) => {
     delete f.id;
     return { ...f, duplicateOf: duplicateOf ? by.get(duplicateOf).candidate : null };
   });
-  s.escalations = s.escalations.map((x) => ({ ...x, finding: x.finding ? by.get(x.finding).number : null }));
+  s.escalations = s.escalations.map((x) => ({
+    ...x,
+    finding: x.finding ? by.get(x.finding).number : null,
+  }));
   // A v1 entry's reviews is internal, the count the round cap uses. Status
   // shows the imported entry without it, in the shape it has always had.
   s.legacy = s.legacy.map((entry) => {

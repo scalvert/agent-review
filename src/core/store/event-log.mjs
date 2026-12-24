@@ -21,16 +21,25 @@
 //   corruption, and reading fails rather than guessing.
 // - The snapshot is a cache. If it is missing, stale or from another reducer
 //   version, it is rebuilt from the log.
-import { closeSync, existsSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { canonicalJson, digestOf } from "../digest.mjs";
-import { writeFileAtomic } from "./atomic.mjs";
-import { withLock } from "./lock.mjs";
-import { reviewPaths } from "./paths.mjs";
-import { StoreError, CONFLICT, CORRUPT, INVALID, OP_ID_REUSED } from "./errors.mjs";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeSync,
+} from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { canonicalJson, digestOf } from '../digest.mjs';
+import { writeFileAtomic } from './atomic.mjs';
+import { withLock } from './lock.mjs';
+import { reviewPaths } from './paths.mjs';
+import { StoreError, CONFLICT, CORRUPT, INVALID, OP_ID_REUSED } from './errors.mjs';
 
-export const EVENT_SCHEMA = "agent-review.event/v1";
-export const SNAPSHOT_SCHEMA = "agent-review.snapshot/v1";
+export const EVENT_SCHEMA = 'agent-review.event/v1';
+export const SNAPSHOT_SCHEMA = 'agent-review.snapshot/v1';
 
 const TYPE = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)*$/;
 const ACTOR = /^(human|agent|system):[^\s].*$/;
@@ -43,10 +52,23 @@ const ACTOR = /^(human|agent|system):[^\s].*$/;
  */
 function checkEvent(event, index) {
   const where = `event ${index + 1}`;
-  if (!event || typeof event !== "object") throw new StoreError(INVALID, `${where}: must be an object`);
-  if (typeof event.type !== "string" || !TYPE.test(event.type)) throw new StoreError(INVALID, `${where}: type must look like "review.started", got ${JSON.stringify(event.type)}`);
-  if (typeof event.actor !== "string" || !ACTOR.test(event.actor)) throw new StoreError(INVALID, `${where}: actor must be human:<name>, agent:<runtime> or system:<name>, got ${JSON.stringify(event.actor)}`);
-  if (event.data !== undefined && (event.data === null || typeof event.data !== "object" || Array.isArray(event.data))) throw new StoreError(INVALID, `${where}: data must be an object`);
+  if (!event || typeof event !== 'object')
+    throw new StoreError(INVALID, `${where}: must be an object`);
+  if (typeof event.type !== 'string' || !TYPE.test(event.type))
+    throw new StoreError(
+      INVALID,
+      `${where}: type must look like "review.started", got ${JSON.stringify(event.type)}`
+    );
+  if (typeof event.actor !== 'string' || !ACTOR.test(event.actor))
+    throw new StoreError(
+      INVALID,
+      `${where}: actor must be human:<name>, agent:<runtime> or system:<name>, got ${JSON.stringify(event.actor)}`
+    );
+  if (
+    event.data !== undefined &&
+    (event.data === null || typeof event.data !== 'object' || Array.isArray(event.data))
+  )
+    throw new StoreError(INVALID, `${where}: data must be an object`);
   return { type: event.type, actor: event.actor, data: event.data ?? {} };
 }
 
@@ -55,7 +77,8 @@ function checkEvent(event, index) {
  * @param {unknown} opId The caller's operation ID.
  */
 function checkOpId(opId) {
-  if (opId !== undefined && (typeof opId !== "string" || opId.length === 0 || opId.length > 200)) throw new StoreError(INVALID, "opId must be a nonempty string of at most 200 characters");
+  if (opId !== undefined && (typeof opId !== 'string' || opId.length === 0 || opId.length > 200))
+    throw new StoreError(INVALID, 'opId must be a nonempty string of at most 200 characters');
 }
 
 /**
@@ -73,10 +96,10 @@ function parseLog(path) {
   const events = [];
   const offsets = [];
   const lines = [];
-  for (let at = 0; at < end; ) {
+  for (let at = 0; at < end;) {
     const nl = bytes.indexOf(0x0a, at);
     offsets.push(at);
-    lines.push(bytes.subarray(at, nl).toString("utf8"));
+    lines.push(bytes.subarray(at, nl).toString('utf8'));
     at = nl + 1;
   }
   for (const [index, line] of lines.entries()) {
@@ -84,22 +107,43 @@ function parseLog(path) {
     try {
       event = JSON.parse(line);
     } catch {
-      throw new StoreError(CORRUPT, `${path}: line ${index + 1} is not JSON; the log is corrupt, and nothing was changed`, { path, line: index + 1 });
+      throw new StoreError(
+        CORRUPT,
+        `${path}: line ${index + 1} is not JSON; the log is corrupt, and nothing was changed`,
+        { path, line: index + 1 }
+      );
     }
-    if (event?.schema !== EVENT_SCHEMA) throw new StoreError(CORRUPT, `${path}: line ${index + 1} has schema ${JSON.stringify(event?.schema)}, expected ${EVENT_SCHEMA}`, { path, line: index + 1 });
-    if (event.seq !== index + 1) throw new StoreError(CORRUPT, `${path}: line ${index + 1} has seq ${event.seq}; sequence numbers must run 1, 2, 3 with no gaps`, { path, line: index + 1 });
+    if (event?.schema !== EVENT_SCHEMA)
+      throw new StoreError(
+        CORRUPT,
+        `${path}: line ${index + 1} has schema ${JSON.stringify(event?.schema)}, expected ${EVENT_SCHEMA}`,
+        { path, line: index + 1 }
+      );
+    if (event.seq !== index + 1)
+      throw new StoreError(
+        CORRUPT,
+        `${path}: line ${index + 1} has seq ${event.seq}; sequence numbers must run 1, 2, 3 with no gaps`,
+        { path, line: index + 1 }
+      );
     events.push(event);
   }
   const dropped = [];
   const tornBytes = bytes.length - end;
-  if (tornBytes) dropped.push({ kind: "partial-last-line", bytes: tornBytes });
+  if (tornBytes) dropped.push({ kind: 'partial-last-line', bytes: tornBytes });
   // A batch is written in one write. If its last events are missing, the
   // append crashed before it returned, so none of the batch counts.
   let size = end;
   const last = events.at(-1);
   if (last && last.op.index + 1 < last.op.size) {
-    const first = events.findIndex((event) => event.op.id === last.op.id && event.op.digest === last.op.digest);
-    dropped.push({ kind: "partial-batch", opId: last.op.id, events: events.length - first, of: last.op.size });
+    const first = events.findIndex(
+      (event) => event.op.id === last.op.id && event.op.digest === last.op.digest
+    );
+    dropped.push({
+      kind: 'partial-batch',
+      opId: last.op.id,
+      events: events.length - first,
+      of: last.op.size,
+    });
     // first is a real index: the last event belongs to its own batch.
     size = /** @type {number} */ (offsets[first]);
     events.splice(first);
@@ -140,8 +184,9 @@ function reduceAll(events, reducer, initial) {
  */
 function readSnapshot(path, seq, reducerVersion) {
   try {
-    const s = JSON.parse(readFileSync(path, "utf8"));
-    if (s.schema === SNAPSHOT_SCHEMA && s.seq === seq && s.reducerVersion === reducerVersion) return s.state;
+    const s = JSON.parse(readFileSync(path, 'utf8'));
+    if (s.schema === SNAPSHOT_SCHEMA && s.seq === seq && s.reducerVersion === reducerVersion)
+      return s.state;
   } catch {
     // A missing or unreadable snapshot is only a cache miss: the state is
     // rebuilt from the log.
@@ -158,7 +203,11 @@ function readSnapshot(path, seq, reducerVersion) {
  * @returns {{ paths: any, read: () => any, append: (batch: any[], options?: { opId?: string | undefined, expectSeq?: number | undefined }) => any }} The
  * review's paths, and functions to read and append.
  */
-export function openLog(root, reference, { reducer = null, initial = {}, reducerVersion = "none", lock: lockOptions } = {}) {
+export function openLog(
+  root,
+  reference,
+  { reducer = null, initial = {}, reducerVersion = 'none', lock: lockOptions } = {}
+) {
   const paths = reviewPaths(root, reference);
 
   /**
@@ -192,13 +241,14 @@ export function openLog(root, reference, { reducer = null, initial = {}, reducer
    * the log's sequence number and state, and anything a crash left behind.
    */
   function append(batch, { opId, expectSeq } = {}) {
-    if (!Array.isArray(batch) || batch.length === 0) throw new StoreError(INVALID, "append needs at least one event");
+    if (!Array.isArray(batch) || batch.length === 0)
+      throw new StoreError(INVALID, 'append needs at least one event');
     const clean = batch.map((event, index) => checkEvent(event, index));
     const digest = digestOf(clean);
     checkOpId(opId);
     // Without an explicit ID, the append gets a unique one and is never
     // treated as a retry.
-    const id = opId ?? `auto:${randomBytes(12).toString("hex")}`;
+    const id = opId ?? `auto:${randomBytes(12).toString('hex')}`;
 
     mkdirSync(paths.dir, { recursive: true });
     return withLock(
@@ -207,7 +257,7 @@ export function openLog(root, reference, { reducer = null, initial = {}, reducer
         const { events, tornBytes, size, dropped } = parseLog(paths.log);
         const recovered = dropped;
         if (tornBytes) {
-          const fd = openSync(paths.log, "r+");
+          const fd = openSync(paths.log, 'r+');
           try {
             ftruncateSync(fd, size);
             fsyncSync(fd);
@@ -219,12 +269,26 @@ export function openLog(root, reference, { reducer = null, initial = {}, reducer
         const earlier = events.filter((event) => event.op.id === id);
         if (earlier.length > 0) {
           if (earlier[0].op.digest !== digest) {
-            throw new StoreError(OP_ID_REUSED, `operation ${id} was already used for different events; use a new operation ID`, { opId: id });
+            throw new StoreError(
+              OP_ID_REUSED,
+              `operation ${id} was already used for different events; use a new operation ID`,
+              { opId: id }
+            );
           }
-          return { seqs: earlier.map((event) => event.seq), duplicate: true, seq: events.length, state: stateFor(events), recovered };
+          return {
+            seqs: earlier.map((event) => event.seq),
+            duplicate: true,
+            seq: events.length,
+            state: stateFor(events),
+            recovered,
+          };
         }
         if (expectSeq !== undefined && expectSeq !== events.length) {
-          throw new StoreError(CONFLICT, `the log moved: expected seq ${expectSeq}, found ${events.length}. Read it again and retry.`, { expectSeq, seq: events.length });
+          throw new StoreError(
+            CONFLICT,
+            `the log moved: expected seq ${expectSeq}, found ${events.length}. Read it again and retry.`,
+            { expectSeq, seq: events.length }
+          );
         }
 
         const at = new Date().toISOString();
@@ -235,9 +299,9 @@ export function openLog(root, reference, { reducer = null, initial = {}, reducer
           op: { id, digest, index, size: clean.length },
           ...event,
         }));
-        const fd = openSync(paths.log, "a");
+        const fd = openSync(paths.log, 'a');
         try {
-          writeSync(fd, added.map((event) => `${canonicalJson(event)}\n`).join(""));
+          writeSync(fd, added.map((event) => `${canonicalJson(event)}\n`).join(''));
           fsyncSync(fd);
         } finally {
           closeSync(fd);
@@ -247,12 +311,24 @@ export function openLog(root, reference, { reducer = null, initial = {}, reducer
         let state;
         if (reducer) {
           const before = readSnapshot(paths.snapshot, events.length, reducerVersion);
-          state = before === undefined ? reduceAll(all, reducer, initial) : reduceEvents(added, reducer, before);
-          writeFileAtomic(paths.snapshot, `${JSON.stringify({ schema: SNAPSHOT_SCHEMA, reducerVersion, seq: all.length, state }, null, 2)}\n`);
+          state =
+            before === undefined
+              ? reduceAll(all, reducer, initial)
+              : reduceEvents(added, reducer, before);
+          writeFileAtomic(
+            paths.snapshot,
+            `${JSON.stringify({ schema: SNAPSHOT_SCHEMA, reducerVersion, seq: all.length, state }, null, 2)}\n`
+          );
         }
-        return { seqs: added.map((event) => event.seq), duplicate: false, seq: all.length, state, recovered };
+        return {
+          seqs: added.map((event) => event.seq),
+          duplicate: false,
+          seq: all.length,
+          state,
+          recovered,
+        };
       },
-      lockOptions,
+      lockOptions
     );
   }
 

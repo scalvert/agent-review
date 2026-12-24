@@ -9,13 +9,17 @@
 //
 // The harness ships only a dry-run executor. Nothing in this repository
 // performs a merge.
-import { WorkflowError, REFUSED } from "../workflow/errors.mjs";
-import { ELIGIBLE } from "./eligibility.mjs";
+import { WorkflowError, REFUSED } from '../workflow/errors.mjs';
+import { ELIGIBLE } from './eligibility.mjs';
 
 export const dryRunExecutor = Object.freeze({
-  name: "dry-run",
+  name: 'dry-run',
   dryRun: true,
-  merge: ({ repo, number, sha }) => ({ merged: false, dryRun: true, wouldMerge: { repo, number, sha } }),
+  merge: ({ repo, number, sha }) => ({
+    merged: false,
+    dryRun: true,
+    wouldMerge: { repo, number, sha },
+  }),
 });
 
 /**
@@ -23,13 +27,13 @@ export const dryRunExecutor = Object.freeze({
  * @type {[string, (provenance: any) => unknown][]}
  */
 const KEYS = [
-  ["head", (p) => p.observed.head],
-  ["merge base", (p) => p.observed.mergeBase],
-  ["policy", (p) => p.observed.policyDigest],
-  ["checks", (p) => p.observed.checks],
-  ["approvals", (p) => JSON.stringify(p.observed.approvals)],
-  ["matched rule", (p) => p.rule],
-  ["facts source", (p) => p.factsSource],
+  ['head', (p) => p.observed.head],
+  ['merge base', (p) => p.observed.mergeBase],
+  ['policy', (p) => p.observed.policyDigest],
+  ['checks', (p) => p.observed.checks],
+  ['approvals', (p) => JSON.stringify(p.observed.approvals)],
+  ['matched rule', (p) => p.rule],
+  ['facts source', (p) => p.factsSource],
 ];
 
 const why = (code, message, extra = {}) => ({ code, message, ...extra });
@@ -42,21 +46,38 @@ const why = (code, message, extra = {}) => ({ code, message, ...extra });
  */
 export function prepareMerge({ eligibility, recheck, executor = dryRunExecutor, repo, number }) {
   if (eligibility.outcome !== ELIGIBLE) {
-    throw new WorkflowError(REFUSED, "the change is not eligible to merge", [why("not-eligible", `the decision was ${eligibility.outcome}`), ...eligibility.reasons]);
+    throw new WorkflowError(REFUSED, 'the change is not eligible to merge', [
+      why('not-eligible', `the decision was ${eligibility.outcome}`),
+      ...eligibility.reasons,
+    ]);
   }
   if (!executor?.dryRun) {
-    throw new WorkflowError(REFUSED, "no merge executor is available", [why("no-executor", "this harness performs dry runs only")]);
+    throw new WorkflowError(REFUSED, 'no merge executor is available', [
+      why('no-executor', 'this harness performs dry runs only'),
+    ]);
   }
   const fresh = recheck();
-  const changed = KEYS.filter(([, get]) => get(fresh.provenance) !== get(eligibility.provenance)).map(([name]) => name);
+  const changed = KEYS.filter(
+    ([, get]) => get(fresh.provenance) !== get(eligibility.provenance)
+  ).map(([name]) => name);
   if (fresh.outcome !== ELIGIBLE || changed.length > 0) {
-    throw new WorkflowError(REFUSED, "the eligibility decision is stale", [
-      ...changed.map((name) => why("stale-eligibility", `the ${name} changed after eligibility was decided`)),
-      ...(fresh.outcome === ELIGIBLE ? [] : [why("no-longer-eligible", `a fresh check says ${fresh.outcome}`), ...fresh.reasons]),
+    throw new WorkflowError(REFUSED, 'the eligibility decision is stale', [
+      ...changed.map((name) =>
+        why('stale-eligibility', `the ${name} changed after eligibility was decided`)
+      ),
+      ...(fresh.outcome === ELIGIBLE
+        ? []
+        : [why('no-longer-eligible', `a fresh check says ${fresh.outcome}`), ...fresh.reasons]),
     ]);
   }
   // Facts the harness did not fetch itself make this a simulation, and the
   // result says so.
-  const isSimulated = fresh.provenance.factsSource !== "github";
-  return { executor: executor.name, simulated: isSimulated, decidedOn: eligibility.provenance, recheckedOn: fresh.provenance, result: executor.merge({ repo, number, sha: fresh.provenance.observed.head }) };
+  const isSimulated = fresh.provenance.factsSource !== 'github';
+  return {
+    executor: executor.name,
+    simulated: isSimulated,
+    decidedOn: eligibility.provenance,
+    recheckedOn: fresh.provenance,
+    result: executor.merge({ repo, number, sha: fresh.provenance.observed.head }),
+  };
 }

@@ -1,9 +1,9 @@
 // Shared fixtures: a git repository with a policy, and a state root.
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { gitAdapter } from "../src/adapters/git.mjs";
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { gitAdapter } from '../src/adapters/git.mjs';
 
 const DEFAULT_POLICY = { version: 1 };
 
@@ -13,27 +13,50 @@ const DEFAULT_POLICY = { version: 1 };
  * @returns {{ dir: string, git: (...gitArguments: string[]) => string, write: (file: string, text: string) => void, commit: (message: string) => string, head: string, adapter: any }} The repository, helpers to change it, and the feature head.
  */
 export function gitRepo(policy = DEFAULT_POLICY) {
-  const directory = mkdtempSync(path.join(tmpdir(), "wf-repo-"));
-  const git = (...gitArguments) => execFileSync("git", ["-C", directory, "-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...gitArguments], { encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main");
+  const directory = mkdtempSync(path.join(tmpdir(), 'wf-repo-'));
+  const git = (...gitArguments) =>
+    execFileSync(
+      'git',
+      [
+        '-C',
+        directory,
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'user.name=t',
+        '-c',
+        'commit.gpgsign=false',
+        ...gitArguments,
+      ],
+      { encoding: 'utf8' }
+    ).trim();
+  git('init', '-q', '-b', 'main');
   const write = (file, text) => {
-    mkdirSync(path.join(directory, file, ".."), { recursive: true });
+    mkdirSync(path.join(directory, file, '..'), { recursive: true });
     writeFileSync(path.join(directory, file), text);
   };
   const commit = (message) => {
-    git("add", "-A");
-    git("commit", "-q", "--allow-empty", "-m", message);
-    return git("rev-parse", "HEAD");
+    git('add', '-A');
+    git('commit', '-q', '--allow-empty', '-m', message);
+    return git('rev-parse', 'HEAD');
   };
-  if (policy) write("agent-review.json", `${JSON.stringify(policy, null, 2)}\n`);
-  write("src/a.js", "1\n");
-  commit("base");
-  git("checkout", "-q", "-b", "feature");
-  write("src/a.js", "2\n");
-  const head = commit("change");
+  if (policy) write('agent-review.json', `${JSON.stringify(policy, null, 2)}\n`);
+  write('src/a.js', '1\n');
+  commit('base');
+  git('checkout', '-q', '-b', 'feature');
+  write('src/a.js', '2\n');
+  const head = commit('change');
   return { dir: directory, git, write, commit, head, adapter: gitAdapter(directory) };
 }
 
-export const stateRoot = () => mkdtempSync(path.join(tmpdir(), "wf-state-"));
+export const stateRoot = () => mkdtempSync(path.join(tmpdir(), 'wf-state-'));
 
-export const finding = (n, extra = {}) => ({ title: `finding ${n}`, file: `src/f${n}.js`, line: n, precondition: "p", scenario: "s", evidence: "e", ...extra });
+export const finding = (n, extra = {}) => ({
+  title: `finding ${n}`,
+  file: `src/f${n}.js`,
+  line: n,
+  precondition: 'p',
+  scenario: 's',
+  evidence: 'e',
+  ...extra,
+});

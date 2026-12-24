@@ -3,7 +3,7 @@
 // api(path) returns the parsed JSON for a GET request, or throws with
 // .status for an HTTP error. The default uses the gh command, which must be
 // signed in; tests pass a fake.
-import { execFileSync } from "node:child_process";
+import { execFileSync } from 'node:child_process';
 
 /**
  * Reads a GitHub API path with the gh command.
@@ -12,10 +12,19 @@ import { execFileSync } from "node:child_process";
  */
 export function ghApi(path) {
   try {
-    return JSON.parse(execFileSync("gh", ["api", "-H", "Accept: application/vnd.github+json", path], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
+    return JSON.parse(
+      execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github+json', path], {
+        encoding: 'utf8',
+        maxBuffer: 64 << 20,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    );
   } catch (error) {
     const status = /HTTP (\d{3})/.exec(String(error.stderr))?.[1];
-    throw Object.assign(new Error(`gh api ${path}: ${String(error.stderr ?? error.message).trim()}`), { status: status ? Number(status) : null });
+    throw Object.assign(
+      new Error(`gh api ${path}: ${String(error.stderr ?? error.message).trim()}`),
+      { status: status ? Number(status) : null }
+    );
   }
 }
 
@@ -28,7 +37,7 @@ export function ghApi(path) {
 function pages(api, path) {
   const out = [];
   for (let page = 1; page <= 30; page++) {
-    const batch = api(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+    const batch = api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
     const items = Array.isArray(batch) ? batch : (batch.check_runs ?? []);
     out.push(...items);
     if (items.length < 100) break;
@@ -45,12 +54,16 @@ function pages(api, path) {
  * @returns {{ state: string, reason: string | null }} The state, with the reason when it is unknown.
  */
 export function pullState({ repo, key, api = ghApi }) {
-  if (!/^[1-9][0-9]*$/.test(String(key))) return { state: "unknown", reason: "the key is a branch, not a pull request number" };
+  if (!/^[1-9][0-9]*$/.test(String(key)))
+    return { state: 'unknown', reason: 'the key is a branch, not a pull request number' };
   try {
     const pr = api(`repos/${repo}/pulls/${key}`);
-    return { state: pr.merged_at ? "merged" : pr.state === "closed" ? "closed" : "open", reason: null };
+    return {
+      state: pr.merged_at ? 'merged' : pr.state === 'closed' ? 'closed' : 'open',
+      reason: null,
+    };
   } catch (error) {
-    return { state: "unknown", reason: error.message.split("\n", 1)[0] };
+    return { state: 'unknown', reason: error.message.split('\n', 1)[0] };
   }
 }
 
@@ -75,16 +88,29 @@ export function githubFacts({ repo, number, api = ghApi, now = () => new Date().
   // This endpoint lists at most 250 commits. With 250, some may be missing.
   const isCommitsComplete = commits.length < 250;
   const files = pages(api, `repos/${repo}/pulls/${number}/files`);
-  const changedPaths = [...new Set(files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean)))];
-  const runs = pages(api, `repos/${repo}/commits/${head}/check-runs`).map((r) => ({ name: r.name, headSha: r.head_sha, status: r.status, conclusion: r.conclusion, source: "check-run" }));
+  const changedPaths = [
+    ...new Set(files.flatMap((f) => [f.filename, f.previous_filename].filter(Boolean))),
+  ];
+  const runs = pages(api, `repos/${repo}/commits/${head}/check-runs`).map((r) => ({
+    name: r.name,
+    headSha: r.head_sha,
+    status: r.status,
+    conclusion: r.conclusion,
+    source: 'check-run',
+  }));
   // Branch protection can require contexts posted through the Statuses API,
   // which never appear as check runs. The combined status has the latest
   // state per context.
-  const STATUS = { success: ["completed", "success"], failure: ["completed", "failure"], error: ["completed", "failure"], pending: ["in_progress", null] };
+  const STATUS = {
+    success: ['completed', 'success'],
+    failure: ['completed', 'failure'],
+    error: ['completed', 'failure'],
+    pending: ['in_progress', null],
+  };
   const statuses = api(`repos/${repo}/commits/${head}/status`).statuses ?? [];
   for (const s of statuses) {
-    const [status, conclusion] = STATUS[s.state] ?? ["completed", "failure"];
-    runs.push({ name: s.context, headSha: head, status, conclusion, source: "status" });
+    const [status, conclusion] = STATUS[s.state] ?? ['completed', 'failure'];
+    runs.push({ name: s.context, headSha: head, status, conclusion, source: 'status' });
   }
 
   let required = null;
@@ -94,7 +120,9 @@ export function githubFacts({ repo, number, api = ghApi, now = () => new Date().
     const p = api(`repos/${repo}/branches/${encodeURIComponent(pr.base.ref)}/protection`);
     isProtectionKnown = true;
     const rsc = p.required_status_checks;
-    required = rsc ? [...new Set([...(rsc.contexts ?? []), ...(rsc.checks ?? []).map((c) => c.context)])] : [];
+    required = rsc
+      ? [...new Set([...(rsc.contexts ?? []), ...(rsc.checks ?? []).map((c) => c.context)])]
+      : [];
     requiredApprovals = p.required_pull_request_reviews?.required_approving_review_count ?? 0;
   } catch (error) {
     // 404: no protection, which is not the same as protection satisfied.
@@ -107,18 +135,21 @@ export function githubFacts({ repo, number, api = ghApi, now = () => new Date().
   // can see a pull request can approve it; GitHub ignores those approvals,
   // and so does this. If the permission cannot be read, it does not count.
   const latest = new Map();
-  for (const r of pages(api, `repos/${repo}/pulls/${number}/reviews`)) if (r.user?.login) latest.set(r.user.login, r);
+  for (const r of pages(api, `repos/${repo}/pulls/${number}/reviews`))
+    if (r.user?.login) latest.set(r.user.login, r);
   const ignored = [];
   let approvals = 0;
   for (const r of latest.values()) {
-    if (r.state !== "APPROVED" || r.commit_id !== head) continue;
+    if (r.state !== 'APPROVED' || r.commit_id !== head) continue;
     let permission = null;
     try {
-      permission = api(`repos/${repo}/collaborators/${encodeURIComponent(r.user.login)}/permission`).permission;
+      permission = api(
+        `repos/${repo}/collaborators/${encodeURIComponent(r.user.login)}/permission`
+      ).permission;
     } catch (error) {
       if (error.status !== 404 && error.status !== 403) throw error;
     }
-    if (["admin", "maintain", "write"].includes(permission)) approvals += 1;
+    if (['admin', 'maintain', 'write'].includes(permission)) approvals += 1;
     else ignored.push({ login: r.user.login, permission });
   }
 
@@ -135,6 +166,10 @@ export function githubFacts({ repo, number, api = ghApi, now = () => new Date().
     approvals: { count: approvals, required: requiredApprovals, ignored },
     // GitHub reports "clean" only when the pull request can merge with every
     // protection rule satisfied.
-    branchProtection: { known: isProtectionKnown, satisfied: isProtectionKnown ? pr.mergeable_state === "clean" : null, mergeableState: pr.mergeable_state ?? null },
+    branchProtection: {
+      known: isProtectionKnown,
+      satisfied: isProtectionKnown ? pr.mergeable_state === 'clean' : null,
+      mergeableState: pr.mergeable_state ?? null,
+    },
   };
 }

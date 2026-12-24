@@ -7,10 +7,10 @@
  * @returns {string | null} What is wrong with it, or null when it is fine.
  */
 export function checkGlob(glob) {
-  if (typeof glob !== "string" || glob.length === 0) return "must be a nonempty string";
-  if (glob.startsWith("/")) return "must be relative to the repository root, without a leading /";
-  if (glob.includes("\\")) return "must use forward slashes";
-  if (/(^|\/)\.\.(\/|$)/.test(glob)) return "must not contain ..";
+  if (typeof glob !== 'string' || glob.length === 0) return 'must be a nonempty string';
+  if (glob.startsWith('/')) return 'must be relative to the repository root, without a leading /';
+  if (glob.includes('\\')) return 'must use forward slashes';
+  if (/(^|\/)\.\.(\/|$)/.test(glob)) return 'must not contain ..';
   return null;
 }
 
@@ -20,17 +20,17 @@ export function checkGlob(glob) {
  * @returns {RegExp} The compiled pattern.
  */
 export function globToRegExp(glob) {
-  let re = "";
+  let re = '';
   for (let index = 0; index < glob.length; index++) {
     const c = /** @type {string} */ (glob[index]);
-    if (c === "*" && glob[index + 1] === "*") {
+    if (c === '*' && glob[index + 1] === '*') {
       index += 1;
-      if (glob[index + 1] === "/") {
+      if (glob[index + 1] === '/') {
         index += 1;
-        re += "(?:.*/)?";
-      } else re += ".*";
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
+        re += '(?:.*/)?';
+      } else re += '.*';
+    } else if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
     else re += c.replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`);
   }
   return new RegExp(`^${re}$`);
@@ -44,5 +44,7 @@ export function globToRegExp(glob) {
  */
 export function matchPaths(paths, globs) {
   const compiled = globs.map((g) => /** @type {[string, RegExp]} */ ([g, globToRegExp(g)]));
-  return paths.flatMap((p) => compiled.filter(([, re]) => re.test(p)).map(([g]) => ({ path: p, glob: g })));
+  return paths.flatMap((p) =>
+    compiled.filter(([, re]) => re.test(p)).map(([g]) => ({ path: p, glob: g }))
+  );
 }

@@ -8,21 +8,21 @@
 // gc never removes a work directory with a live lease. Leases live outside
 // work/, so removing a work directory never removes the record of who held
 // it.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import path from "node:path";
-import { checkReference, reviewPaths } from "./paths.mjs";
-import { alive, withLock } from "./lock.mjs";
-import { writeFileAtomic } from "./atomic.mjs";
-import { StoreError, INVALID } from "./errors.mjs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import path from 'node:path';
+import { checkReference, reviewPaths } from './paths.mjs';
+import { alive, withLock } from './lock.mjs';
+import { writeFileAtomic } from './atomic.mjs';
+import { StoreError, INVALID } from './errors.mjs';
 
-export const LEASE_SCHEMA = "agent-review.lease/v1";
+export const LEASE_SCHEMA = 'agent-review.lease/v1';
 export const DEFAULT_LEASE_MS = 4 * 3_600_000;
 export const MAX_LEASE_MS = 7 * 86_400_000;
 
 const ACTOR = /^(human|agent):[^\s]/;
 const LEASE_ID = /^[0-9a-f]{12}$/;
-const leaseDirectory = (paths) => path.join(paths.dir, "leases");
+const leaseDirectory = (paths) => path.join(paths.dir, 'leases');
 const leaseFile = (paths, id) => path.join(leaseDirectory(paths), `${id}.json`);
 
 /**
@@ -30,7 +30,11 @@ const leaseFile = (paths, id) => path.join(leaseDirectory(paths), `${id}.json`);
  * @param {unknown} id The lease ID.
  */
 function checkLeaseId(id) {
-  if (!LEASE_ID.test(String(id))) throw new StoreError(INVALID, `a lease ID is 12 hex characters, as review workdir returned it, got ${JSON.stringify(id)}`);
+  if (!LEASE_ID.test(String(id)))
+    throw new StoreError(
+      INVALID,
+      `a lease ID is 12 hex characters, as review workdir returned it, got ${JSON.stringify(id)}`
+    );
 }
 
 /**
@@ -47,25 +51,42 @@ function checkLeaseId(id) {
  * actor taking the lease, a lease ID to renew, how long the lease lasts, the process it is bound to, and the time now.
  * @returns {{ path: string, created: boolean, lease: object }} The work directory, whether this call created it, and the lease.
  */
-export function workdir(root, reference, { actor, lease = null, leaseMs = DEFAULT_LEASE_MS, pid = null, now = Date.now() } = {}) {
+export function workdir(
+  root,
+  reference,
+  { actor, lease = null, leaseMs = DEFAULT_LEASE_MS, pid = null, now = Date.now() } = {}
+) {
   // The reference is checked first, so its error comes before any other.
   checkReference(reference);
-  if (typeof actor !== "string" || !ACTOR.test(actor)) throw new StoreError(INVALID, `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`);
-  if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0 || leaseMs > MAX_LEASE_MS) throw new StoreError(INVALID, `a lease lasts more than 0 and at most ${MAX_LEASE_MS / 3_600_000} hours`);
+  if (typeof actor !== 'string' || !ACTOR.test(actor))
+    throw new StoreError(
+      INVALID,
+      `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`
+    );
+  if (!Number.isSafeInteger(leaseMs) || leaseMs <= 0 || leaseMs > MAX_LEASE_MS)
+    throw new StoreError(
+      INVALID,
+      `a lease lasts more than 0 and at most ${MAX_LEASE_MS / 3_600_000} hours`
+    );
   // eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly refuse a huge pid that is accepted today
-  if (pid !== null && (!Number.isInteger(pid) || pid <= 0)) throw new StoreError(INVALID, `pid must be a process ID, got ${JSON.stringify(pid)}`);
+  if (pid !== null && (!Number.isInteger(pid) || pid <= 0))
+    throw new StoreError(INVALID, `pid must be a process ID, got ${JSON.stringify(pid)}`);
   if (lease !== null) checkLeaseId(lease);
   const paths = reviewPaths(root, reference);
   if (!existsSync(paths.log)) {
-    throw new StoreError(INVALID, `no review ${reference.repo} ${reference.key} under ${root}; start it before asking for a work directory`);
+    throw new StoreError(
+      INVALID,
+      `no review ${reference.repo} ${reference.key} under ${root}; start it before asking for a work directory`
+    );
   }
   return withLock(paths.lock, () => {
     const isCreated = !existsSync(paths.work);
     mkdirSync(paths.work, { recursive: true });
     mkdirSync(leaseDirectory(paths), { recursive: true });
-    const id = lease ?? randomBytes(6).toString("hex");
+    const id = lease ?? randomBytes(6).toString('hex');
     const before = lease ? readLease(leaseFile(paths, id)) : null;
-    if (before && before.actor !== actor) throw new StoreError(INVALID, `lease ${id} belongs to ${before.actor}, not ${actor}`);
+    if (before && before.actor !== actor)
+      throw new StoreError(INVALID, `lease ${id} belongs to ${before.actor}, not ${actor}`);
     const record = {
       schema: LEASE_SCHEMA,
       id,
@@ -90,13 +111,18 @@ export function workdir(root, reference, { actor, lease = null, leaseMs = DEFAUL
  */
 export function releaseWorkdir(root, reference, { lease, actor }) {
   checkLeaseId(lease);
-  if (typeof actor !== "string" || !ACTOR.test(actor)) throw new StoreError(INVALID, `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`);
+  if (typeof actor !== 'string' || !ACTOR.test(actor))
+    throw new StoreError(
+      INVALID,
+      `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`
+    );
   const paths = reviewPaths(root, reference);
   return withLock(paths.lock, () => {
     const file = leaseFile(paths, lease);
     const held = readLease(file);
     if (!held) return { released: false, lease };
-    if (held.actor !== actor) throw new StoreError(INVALID, `lease ${lease} belongs to ${held.actor}, not ${actor}`);
+    if (held.actor !== actor)
+      throw new StoreError(INVALID, `lease ${lease} belongs to ${held.actor}, not ${actor}`);
     unlinkSync(file);
     return { released: true, lease };
   });
@@ -109,7 +135,7 @@ export function releaseWorkdir(root, reference, { lease, actor }) {
  */
 function readLease(file) {
   try {
-    const l = JSON.parse(readFileSync(file, "utf8"));
+    const l = JSON.parse(readFileSync(file, 'utf8'));
     return l.schema === LEASE_SCHEMA ? l : null;
   } catch {
     return null;
@@ -130,18 +156,35 @@ export function readLeases(root, reference, { now = Date.now() } = {}) {
   const directory = leaseDirectory(paths);
   if (!existsSync(directory)) return [];
   return readdirSync(directory)
-    .filter((n) => n.endsWith(".json"))
+    .filter((n) => n.endsWith('.json'))
     .map((n) => {
       const file = path.join(directory, n);
       const l = readLease(file);
       if (!l) {
         const mtime = lstatSync(file).mtimeMs;
         const isLive = now - mtime < MAX_LEASE_MS;
-        return { id: n.replace(/\.json$/, ""), actor: null, pid: null, expiresAt: null, live: isLive, why: isLive ? "the lease file cannot be read" : "an unreadable lease file older than the longest lease" };
+        return {
+          id: n.replace(/\.json$/, ''),
+          actor: null,
+          pid: null,
+          expiresAt: null,
+          live: isLive,
+          why: isLive
+            ? 'the lease file cannot be read'
+            : 'an unreadable lease file older than the longest lease',
+        };
       }
       const isExpired = Date.parse(l.expiresAt) <= now;
       const isExited = l.pid !== null && !alive(l.pid);
-      return { id: l.id, actor: l.actor, pid: l.pid, acquiredAt: l.acquiredAt, expiresAt: l.expiresAt, live: !isExpired && !isExited, why: isExpired ? "expired" : isExited ? `process ${l.pid} has exited` : null };
+      return {
+        id: l.id,
+        actor: l.actor,
+        pid: l.pid,
+        acquiredAt: l.acquiredAt,
+        expiresAt: l.expiresAt,
+        live: !isExpired && !isExited,
+        why: isExpired ? 'expired' : isExited ? `process ${l.pid} has exited` : null,
+      };
     })
     .toSorted((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)));
 }
@@ -202,7 +245,7 @@ export function scanWorkdir(directory) {
       continue;
     }
     // A .git directory, or a .git file for a linked worktree.
-    if (entries.some((entry) => entry.name === ".git")) repos.push(d);
+    if (entries.some((entry) => entry.name === '.git')) repos.push(d);
     for (const entry of entries) {
       const p = path.join(d, entry.name);
       // An entry that vanished since the directory was read is skipped.

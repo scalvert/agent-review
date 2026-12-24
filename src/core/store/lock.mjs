@@ -20,9 +20,9 @@
 //
 // Not covered: state directories shared between machines over a network
 // file system, where O_EXCL and PIDs are not reliable.
-import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { randomBytes } from "node:crypto";
-import { StoreError, BUSY } from "./errors.mjs";
+import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { StoreError, BUSY } from './errors.mjs';
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const DEFAULT_STALE_MS = 30_000;
@@ -41,7 +41,7 @@ export function alive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error.code === "EPERM";
+    return error.code === 'EPERM';
   }
 }
 
@@ -53,7 +53,7 @@ export function alive(pid) {
  */
 function readLock(path) {
   try {
-    return { text: readFileSync(path, "utf8"), mtimeMs: statSync(path).mtimeMs };
+    return { text: readFileSync(path, 'utf8'), mtimeMs: statSync(path).mtimeMs };
   } catch {
     return null;
   }
@@ -84,7 +84,7 @@ function isStale({ text, mtimeMs }, staleMs) {
  */
 function create(path, token) {
   try {
-    const fd = openSync(path, "wx");
+    const fd = openSync(path, 'wx');
     try {
       writeSync(fd, token);
     } finally {
@@ -92,12 +92,17 @@ function create(path, token) {
     }
     return true;
   } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+    if (error.code !== 'EEXIST') throw error;
     return false;
   }
 }
 
-const newToken = () => JSON.stringify({ pid: process.pid, token: randomBytes(8).toString("hex"), at: new Date().toISOString() });
+const newToken = () =>
+  JSON.stringify({
+    pid: process.pid,
+    token: randomBytes(8).toString('hex'),
+    at: new Date().toISOString(),
+  });
 
 /**
  * Removes the lock at path if it is stale, holding the breaker while doing it.
@@ -158,7 +163,11 @@ export function acquire(path, { timeoutMs = DEFAULT_TIMEOUT_MS, staleMs = DEFAUL
       if (!readLock(path)) continue;
     }
     if (Date.now() > deadline) {
-      throw new StoreError(BUSY, `busy: another writer holds ${path}, so nothing was written. Retry; if no review command is running, remove the lock file.`, { lock: path });
+      throw new StoreError(
+        BUSY,
+        `busy: another writer holds ${path}, so nothing was written. Retry; if no review command is running, remove the lock file.`,
+        { lock: path }
+      );
     }
     sleep(wait + Math.floor(Math.random() * wait));
   }

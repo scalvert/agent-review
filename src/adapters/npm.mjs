@@ -15,12 +15,29 @@
 //   scripts or overrides;
 // - a dependency range whose operator changed (^1.2.3 to ~1.2.4) or that is
 //   not a simple version.
-import { canonicalJson } from "../core/digest.mjs";
+import { canonicalJson } from '../core/digest.mjs';
 
-const SECTIONS = new Set(["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]);
+const SECTIONS = new Set([
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+]);
 // Fields npm may change in a lockfile entry when the version moves.
-const BUMP_FIELDS = new Set(["version", "resolved", "integrity", "dependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta", "engines", "funding", "license", "deprecated"]);
-const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const BUMP_FIELDS = new Set([
+  'version',
+  'resolved',
+  'integrity',
+  'dependencies',
+  'optionalDependencies',
+  'peerDependencies',
+  'peerDependenciesMeta',
+  'engines',
+  'funding',
+  'license',
+  'deprecated',
+]);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * Reads a JSON file at a commit.
@@ -33,13 +50,16 @@ function readJson(git, commit, path) {
   const bytes = git.readFile(commit, path);
   if (!bytes) return null;
   try {
-    return JSON.parse(bytes.toString("utf8"));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
     return;
   }
 }
 
-const changedFields = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter((k) => canonicalJson(a?.[k] ?? null) !== canonicalJson(b?.[k] ?? null));
+const changedFields = (a, b) =>
+  [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])].filter(
+    (k) => canonicalJson(a?.[k] ?? null) !== canonicalJson(b?.[k] ?? null)
+  );
 
 const host = (url) => {
   try {
@@ -58,7 +78,7 @@ const host = (url) => {
  * @param {Record<string, any>} [out] Where to put the entries.
  * @returns {Record<string, any>} The entries by path.
  */
-function legacyEntries(tree, prefix = "", out = {}) {
+function legacyEntries(tree, prefix = '', out = {}) {
   const entries = Object.entries(tree ?? {});
   for (const [name, entry] of entries) {
     const key = `${prefix}${name}`;
@@ -78,31 +98,47 @@ function legacyEntries(tree, prefix = "", out = {}) {
 function compareEntries(a, b, source, changes) {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const key of keys) {
-    if (key === "") continue;
-    const name = key.replace(/^.*node_modules\//, "");
+    if (key === '') continue;
+    const name = key.replace(/^.*node_modules\//, '');
     const x = a[key];
     const y = b[key];
     const where = `${source} ${key}`;
     if (!x) {
-      changes.push({ name, from: null, to: y.version ?? null, change: "added", source: where });
+      changes.push({ name, from: null, to: y.version ?? null, change: 'added', source: where });
       continue;
     }
     if (!y) {
-      changes.push({ name, from: x.version ?? null, to: null, change: "removed", source: where });
+      changes.push({ name, from: x.version ?? null, to: null, change: 'removed', source: where });
       continue;
     }
     const fields = changedFields(x, y);
     if (fields.length === 0) continue;
     if (x.version === y.version) {
-      changes.push({ name, from: x.version, to: y.version, change: "other", detail: `${fields.join(", ")} changed without a version change`, source: where });
+      changes.push({
+        name,
+        from: x.version,
+        to: y.version,
+        change: 'other',
+        detail: `${fields.join(', ')} changed without a version change`,
+        source: where,
+      });
       continue;
     }
     const odd = fields.filter((f) => !BUMP_FIELDS.has(f));
     const problems = [];
-    if (odd.length > 0) problems.push(`${odd.join(", ")} changed`);
-    if (x.resolved && y.resolved && host(x.resolved) !== host(y.resolved)) problems.push(`the registry changed from ${host(x.resolved)} to ${host(y.resolved)}`);
-    if (problems.length > 0) changes.push({ name, from: x.version, to: y.version, change: "other", detail: problems.join("; "), source: where });
-    else changes.push({ name, from: x.version, to: y.version, change: "changed", source: where });
+    if (odd.length > 0) problems.push(`${odd.join(', ')} changed`);
+    if (x.resolved && y.resolved && host(x.resolved) !== host(y.resolved))
+      problems.push(`the registry changed from ${host(x.resolved)} to ${host(y.resolved)}`);
+    if (problems.length > 0)
+      changes.push({
+        name,
+        from: x.version,
+        to: y.version,
+        change: 'other',
+        detail: problems.join('; '),
+        source: where,
+      });
+    else changes.push({ name, from: x.version, to: y.version, change: 'changed', source: where });
   }
 }
 
@@ -113,7 +149,8 @@ const range = (r) => {
 };
 
 // A package.json without its dependency sections.
-const nonDependencyFields = (p) => Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !SECTIONS.has(k)));
+const nonDependencyFields = (p) =>
+  Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !SECTIONS.has(k)));
 
 /**
  * Reports how one dependency section of two package.json files differs.
@@ -126,14 +163,33 @@ function compareSection(x, y, where, changes) {
   const names = new Set([...Object.keys(x), ...Object.keys(y)]);
   for (const name of names) {
     if (x[name] === y[name]) continue;
-    if (x[name] === undefined) changes.push({ name, from: null, to: y[name], change: "added", source: where });
-    else if (y[name] === undefined) changes.push({ name, from: x[name], to: null, change: "removed", source: where });
+    if (x[name] === undefined)
+      changes.push({ name, from: null, to: y[name], change: 'added', source: where });
+    else if (y[name] === undefined)
+      changes.push({ name, from: x[name], to: null, change: 'removed', source: where });
     else {
       const a = range(x[name]);
       const b = range(y[name]);
-      if (!a || !b) changes.push({ name, from: x[name], to: y[name], change: "other", detail: "not a simple version range", source: where });
-      else if (a.op === b.op) changes.push({ name, from: a.version, to: b.version, change: "changed", source: where });
-      else changes.push({ name, from: x[name], to: y[name], change: "other", detail: `the range operator changed from "${a.op}" to "${b.op}"`, source: where });
+      if (!a || !b)
+        changes.push({
+          name,
+          from: x[name],
+          to: y[name],
+          change: 'other',
+          detail: 'not a simple version range',
+          source: where,
+        });
+      else if (a.op === b.op)
+        changes.push({ name, from: a.version, to: b.version, change: 'changed', source: where });
+      else
+        changes.push({
+          name,
+          from: x[name],
+          to: y[name],
+          change: 'other',
+          detail: `the range operator changed from "${a.op}" to "${b.op}"`,
+          source: where,
+        });
     }
   }
 }
@@ -147,12 +203,22 @@ function compareSection(x, y, where, changes) {
  */
 function comparePackageJson(pa, pb, source, changes) {
   const other = changedFields(nonDependencyFields(pa), nonDependencyFields(pb));
-  if (other.length > 0) changes.push({ name: source, from: null, to: null, change: "other", detail: `${other.join(", ")} changed`, source });
-  for (const section of SECTIONS) compareSection(pa?.[section] ?? {}, pb?.[section] ?? {}, `${source} ${section}`, changes);
+  if (other.length > 0)
+    changes.push({
+      name: source,
+      from: null,
+      to: null,
+      change: 'other',
+      detail: `${other.join(', ')} changed`,
+      source,
+    });
+  for (const section of SECTIONS)
+    compareSection(pa?.[section] ?? {}, pb?.[section] ?? {}, `${source} ${section}`, changes);
 }
 
 // A lockfile without its package trees.
-const topLevelFields = (l) => Object.fromEntries(Object.entries(l).filter(([k]) => k !== "packages" && k !== "dependencies"));
+const topLevelFields = (l) =>
+  Object.fromEntries(Object.entries(l).filter(([k]) => k !== 'packages' && k !== 'dependencies'));
 
 /**
  * The npm dependency changes between two commits.
@@ -162,15 +228,34 @@ const topLevelFields = (l) => Object.fromEntries(Object.entries(l).filter(([k]) 
  * @returns {any[] | null} The changes, or null when either commit lacks a lockfile with a "packages" map.
  */
 export function npmDependencyChanges(git, base, head) {
-  const before = readJson(git, base, "package-lock.json");
-  const after = readJson(git, head, "package-lock.json");
+  const before = readJson(git, base, 'package-lock.json');
+  const after = readJson(git, head, 'package-lock.json');
   if (!before || !after || !isObject(before.packages) || !isObject(after.packages)) return null;
   const changes = [];
   const topFields = changedFields(topLevelFields(before), topLevelFields(after));
-  if (topFields.length > 0) changes.push({ name: "package-lock.json", from: null, to: null, change: "other", detail: `${topFields.join(", ")} changed`, source: "package-lock.json" });
-  compareEntries(before.packages, after.packages, "package-lock.json", changes);
-  if (before.dependencies || after.dependencies) compareEntries(legacyEntries(before.dependencies), legacyEntries(after.dependencies), "package-lock.json dependencies", changes);
-  comparePackageJson(before.packages[""], after.packages[""], "package-lock.json root", changes);
-  comparePackageJson(readJson(git, base, "package.json") ?? {}, readJson(git, head, "package.json") ?? {}, "package.json", changes);
+  if (topFields.length > 0)
+    changes.push({
+      name: 'package-lock.json',
+      from: null,
+      to: null,
+      change: 'other',
+      detail: `${topFields.join(', ')} changed`,
+      source: 'package-lock.json',
+    });
+  compareEntries(before.packages, after.packages, 'package-lock.json', changes);
+  if (before.dependencies || after.dependencies)
+    compareEntries(
+      legacyEntries(before.dependencies),
+      legacyEntries(after.dependencies),
+      'package-lock.json dependencies',
+      changes
+    );
+  comparePackageJson(before.packages[''], after.packages[''], 'package-lock.json root', changes);
+  comparePackageJson(
+    readJson(git, base, 'package.json') ?? {},
+    readJson(git, head, 'package.json') ?? {},
+    'package.json',
+    changes
+  );
   return changes;
 }

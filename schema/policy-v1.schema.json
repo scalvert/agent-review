@@ -13,20 +13,48 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "defaultDepth": { "enum": ["quick", "standard", "deep", null], "description": "The depth when nobody chooses one. A default, not a floor." },
-        "minDepth": { "enum": ["quick", "standard", "deep"], "description": "The lowest depth any review may run at." },
-        "deepPaths": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 }, "description": "A changed path matching one of these globs makes the review deep." },
-        "requiredLenses": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" } },
+        "defaultDepth": {
+          "enum": ["quick", "standard", "deep", null],
+          "description": "The depth when nobody chooses one. A default, not a floor."
+        },
+        "minDepth": {
+          "enum": ["quick", "standard", "deep"],
+          "description": "The lowest depth any review may run at."
+        },
+        "deepPaths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "A changed path matching one of these globs makes the review deep."
+        },
+        "requiredLenses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+        },
         "minReviewers": { "type": "integer", "minimum": 1, "maximum": 20 },
-        "maxRounds": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Review rounds per change. Only a person can start one past this." }
+        "maxRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "Review rounds per change. Only a person can start one past this."
+        }
       }
     },
     "independence": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "minFamilies": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Distinct model families across the panel." },
-        "verifier": { "enum": ["model", "family"], "description": "How a verifier must differ from the finding's author." },
+        "minFamilies": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "Distinct model families across the panel."
+        },
+        "verifier": {
+          "enum": ["model", "family"],
+          "description": "How a verifier must differ from the finding's author."
+        },
         "secondVerifierForBlockers": { "type": "boolean" }
       }
     },
@@ -34,7 +62,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "finding": { "type": "array", "uniqueItems": true, "items": { "enum": ["file", "line", "precondition", "scenario", "evidence"] } },
+        "finding": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "enum": ["file", "line", "precondition", "scenario", "evidence"] }
+        },
         "decision": { "type": "array", "uniqueItems": true, "items": { "enum": ["rationale"] } }
       }
     },
@@ -42,29 +74,68 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "report": { "type": "number", "minimum": 0, "maximum": 1, "description": "Report a finding at or above this verification probability. Model probabilities are not calibrated." },
-        "classify": { "type": "number", "minimum": 0, "maximum": 1, "description": "Below this classification probability, a person decides." }
+        "report": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Report a finding at or above this verification probability. Model probabilities are not calibrated."
+        },
+        "classify": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Below this classification probability, a person decides."
+        }
       }
     },
     "escalation": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "paths": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
-        "categories": { "type": "array", "uniqueItems": true, "items": { "enum": ["docs", "tests", "deps-patch", "deps-other", "feature", "refactor", "policy", "security-sensitive"] } }
+        "paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "categories": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "docs",
+              "tests",
+              "deps-patch",
+              "deps-other",
+              "feature",
+              "refactor",
+              "policy",
+              "security-sensitive"
+            ]
+          }
+        }
       }
     },
     "actions": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "post": { "type": "boolean", "description": "Whether the harness may post comments or reviews." },
+        "post": {
+          "type": "boolean",
+          "description": "Whether the harness may post comments or reviews."
+        },
         "merge": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "type": "boolean", "description": "Lets the harness decide merge eligibility. The harness ships only a dry-run executor." },
-            "disqualifying": { "type": "array", "uniqueItems": true, "items": { "enum": ["blocker", "should-fix", "nit"] } },
+            "enabled": {
+              "type": "boolean",
+              "description": "Lets the harness decide merge eligibility. The harness ships only a dry-run executor."
+            },
+            "disqualifying": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["blocker", "should-fix", "nit"] }
+            },
             "rules": {
               "type": "array",
               "items": {
@@ -73,10 +144,29 @@
                 "required": ["name", "categories", "authors", "paths"],
                 "properties": {
                   "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
-                  "categories": { "type": "array", "minItems": 1, "items": { "enum": ["docs", "tests", "deps-patch", "deps-other", "feature", "refactor", "policy", "security-sensitive"] } },
+                  "categories": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "enum": [
+                        "docs",
+                        "tests",
+                        "deps-patch",
+                        "deps-other",
+                        "feature",
+                        "refactor",
+                        "policy",
+                        "security-sensitive"
+                      ]
+                    }
+                  },
                   "authors": { "type": "array", "minItems": 1, "items": { "type": "string" } },
                   "requireVerifiedCommits": { "type": "boolean" },
-                  "paths": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+                  "paths": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "string", "minLength": 1 }
+                  },
                   "dependencies": { "enum": ["patch", null] },
                   "minApprovals": { "type": "integer", "minimum": 0, "maximum": 10 }
                 }
