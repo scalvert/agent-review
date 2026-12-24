@@ -2,7 +2,8 @@
 //   node run-slot.mjs <root> <repo> <key> <slot> <model> <head>
 import { openReview } from "../../src/index.mjs";
 
-const [root, repo, key, slot, model, head] = process.argv.slice(2);
+// The tests pass every argument.
+const [root, repo, key, slot, model, head] = /** @type {[string, string, string, string, string, string]} */ (process.argv.slice(2));
 try {
   const r = openReview(root, { repo, key }).recordRun({
     slot,

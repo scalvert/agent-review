@@ -10,6 +10,10 @@ import { gitRepo, stateRoot, finding } from "./helpers.mjs";
 const BIN = new URL("../src/cli/main.mjs", import.meta.url).pathname;
 
 function cli(repo, state) {
+  /**
+   * @param {string[]} args
+   * @param {{ actor?: string | null, input?: string }} [options]
+   */
   return (args, { actor = "agent:test", input } = {}) => {
     // A hermetic environment: the developer's own AGENT_REVIEW_ACTOR must not
     // change what these tests see.
@@ -62,7 +66,7 @@ test("the full flow on the command line, with a refused step along the way", () 
 
   const rationale = join(dir, "why.txt");
   writeFileSync(rationale, "reproduced with a failing test\n");
-  for (const [kind, label] of [["finding-verification", "confirmed"], ["finding-severity", "should-fix"], ["finding-origin", "introduced"], ["finding-triage", "needs-judgment"]]) {
+  for (const [kind, label] of /** @type {[string, string][]} */ ([["finding-verification", "confirmed"], ["finding-severity", "should-fix"], ["finding-origin", "introduced"], ["finding-triage", "needs-judgment"]])) {
     const r = run(["review", "decide", ...K, "--candidate", "1", "--kind", kind, "--label", label, "--probability", "0.9", "--rationale-file", rationale, "--verifier-model", "openai/gpt-5.5", "--head", "feature"]);
     assert.equal(r.status, 0, r.stderr);
   }
@@ -203,7 +207,7 @@ test("--text gives a person a few lines, not JSON", () => {
   const n = run(["review", "next", ...K, "--text"], { actor: null });
   assert.equal(n.status, 0);
   const lines = n.stdout.trim().split("\n");
-  assert.match(lines[0], /^reviewing \(round 1 at [0-9a-f]{12}, standard\)$/);
+  assert.match(lines[0] ?? "", /^reviewing \(round 1 at [0-9a-f]{12}, standard\)$/);
   assert.equal(lines[1], "next: run correctness (retry: rate limited), correctness-2; needs 2 model families, has none [agent]");
   assert.equal(lines[2], "for a person: slot correctness failed (rate limited); retry it, or accept the gap");
   const refused = run(["review", "advance", ...K, "--text"]);

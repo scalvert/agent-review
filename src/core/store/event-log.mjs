@@ -80,7 +80,8 @@ function parseLog(path) {
   if (last && last.op.index + 1 < last.op.size) {
     const first = events.findIndex((e) => e.op.id === last.op.id && e.op.digest === last.op.digest);
     dropped.push({ kind: "partial-batch", opId: last.op.id, events: events.length - first, of: last.op.size });
-    size = offsets[first];
+    // first is a real index: the last event belongs to its own batch.
+    size = /** @type {number} */ (offsets[first]);
     events.splice(first);
   }
   return { events, tornBytes: bytes.length - size, size, dropped };
@@ -98,6 +99,11 @@ function readSnapshot(path, seq, reducerVersion) {
   return undefined;
 }
 
+/**
+ * @param {string} root
+ * @param {{ repo?: unknown, key?: unknown }} ref
+ * @param {{ reducer?: ((state: any, event: any) => any) | null | undefined, initial?: any, reducerVersion?: string | undefined, lock?: any }} [options]
+ */
 export function openLog(root, ref, { reducer = null, initial = {}, reducerVersion = "none", lock: lockOptions } = {}) {
   const paths = reviewPaths(root, ref);
 
@@ -113,6 +119,10 @@ export function openLog(root, ref, { reducer = null, initial = {}, reducerVersio
     return { events, seq: events.length, state: stateFor(events), recovered: dropped };
   }
 
+  /**
+   * @param {any[]} batch
+   * @param {{ opId?: string | undefined, expectSeq?: number | undefined }} [options]
+   */
   function append(batch, { opId, expectSeq } = {}) {
     if (!Array.isArray(batch) || batch.length === 0) throw new StoreError(INVALID, "append needs at least one event");
     const clean = batch.map(checkEvent);

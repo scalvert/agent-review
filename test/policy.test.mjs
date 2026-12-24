@@ -18,7 +18,7 @@ import {
 } from "../src/index.mjs";
 
 const parse = (obj) => parsePolicy(JSON.stringify(obj));
-const fails = (code, paths) => (e) => {
+const fails = (code, paths) => (/** @type {any} */ e) => {
   assert.equal(e.code, code, e.message);
   if (paths) assert.deepEqual(e.errors.map((x) => x.path), paths);
   return true;
@@ -84,16 +84,16 @@ test("fail closed: every invalid setting is reported, with its path", () => {
 });
 
 test("turning merge eligibility on needs at least one rule", () => {
-  assert.throws(() => parse({ version: 1, actions: { merge: { enabled: true } } }), (e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules" && /is required/.test(e.errors[0].message));
-  assert.throws(() => parse({ version: 1, actions: { merge: { rules: [{ name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }, { name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }] } } }), (e) => e.errors[0].path === "actions.merge.rules[1].name");
+  assert.throws(() => parse({ version: 1, actions: { merge: { enabled: true } } }), (/** @type {any} */ e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules" && /is required/.test(e.errors[0].message));
+  assert.throws(() => parse({ version: 1, actions: { merge: { rules: [{ name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }, { name: "a", categories: ["docs"], authors: ["x"], paths: ["*"] }] } } }), (/** @type {any} */ e) => e.errors[0].path === "actions.merge.rules[1].name");
 });
 
 test("the old unversioned file reads as version 1, with a warning that says how to update it", () => {
   const p = parse({ review: { depth: "deep", deepPaths: ["src/auth/**"] } });
   assert.equal(p.policy.review.defaultDepth, "deep");
   assert.deepEqual(p.policy.review.deepPaths, ["src/auth/**"]);
-  assert.equal(p.warnings[0].code, "policy/version-0");
-  assert.match(p.warnings[0].message, /add "version": 1/);
+  assert.equal(p.warnings[0]?.code, "policy/version-0");
+  assert.match(String(p.warnings[0]?.message), /add "version": 1/);
   assert.throws(() => parse({ review: { depth: "thorough" } }), fails(POLICY_INVALID, ["review.defaultDepth"]), "and is validated like version 1");
 });
 

@@ -9,9 +9,8 @@ export function ghApi(path) {
   try {
     return JSON.parse(execFileSync("gh", ["api", "-H", "Accept: application/vnd.github+json", path], { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
   } catch (e) {
-    const err = new Error(`gh api ${path}: ${String(e.stderr ?? e.message).trim()}`);
-    err.status = /HTTP (\d{3})/.exec(String(e.stderr))?.[1] ? Number(/HTTP (\d{3})/.exec(String(e.stderr))[1]) : null;
-    throw err;
+    const status = /HTTP (\d{3})/.exec(String(e.stderr))?.[1];
+    throw Object.assign(new Error(`gh api ${path}: ${String(e.stderr ?? e.message).trim()}`), { status: status ? Number(status) : null });
   }
 }
 

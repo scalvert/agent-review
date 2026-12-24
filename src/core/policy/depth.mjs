@@ -9,8 +9,12 @@ import { INVALID, PolicyError } from "./load.mjs";
 
 const rank = (d) => DEPTHS.indexOf(d);
 
+/**
+ * @param {any} policy
+ * @param {{ flag?: string | null | undefined, user?: string | null | undefined, suggested?: string | undefined, changedPaths?: string[] | undefined }} [options]
+ */
 export function resolveDepth(policy, { flag = null, user = null, suggested = "standard", changedPaths = [] } = {}) {
-  for (const [name, v] of [["--depth", flag], ["user default", user], ["suggestion", suggested]]) {
+  for (const [name, v] of /** @type {[string, string | null][]} */ ([["--depth", flag], ["user default", user], ["suggestion", suggested]])) {
     if (v !== null && !DEPTHS.includes(v)) throw new PolicyError(INVALID, `${name}: depth must be one of ${DEPTHS.join(", ")}, got ${JSON.stringify(v)}`);
   }
   const [chosen, source] =

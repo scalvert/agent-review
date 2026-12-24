@@ -177,13 +177,13 @@ const COMMANDS = {
     summary: "What the review needs next, and who it waits on.",
     options: {},
     readOnly: true,
-    run: (o, h) => next(h.review().read()),
+    run: (_o, h) => next(h.review().read()),
   },
   "review status": {
     summary: "The full review state, with candidates and findings by number.",
     options: {},
     readOnly: true,
-    run: (o, h) => publicState(h.review().read()),
+    run: (_o, h) => publicState(h.review().read()),
   },
   inbox: {
     summary: "Everything waiting on a person, across reviews.",
@@ -335,7 +335,8 @@ export function main(argv, { env = process.env, stdout = process.stdout, stderr 
     } catch (e) {
       throw new UsageError(e.message);
     }
-    const o = parsed.values;
+    // The options depend on the command, so parseArgs cannot type them.
+    const o = /** @type {Record<string, any>} */ (parsed.values);
     if (o.help) {
       stdout.write(`agent-review ${name}: ${cmd.summary}\nOptions: ${Object.keys(cmd.options).map((k) => `--${k}`).join(" ") || "(none)"}\n`);
       return 0;

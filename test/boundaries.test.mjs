@@ -19,7 +19,8 @@ test("core imports only node: built-ins and other core modules", () => {
   for (const file of files(CORE)) {
     // Comments can mention imports; only code counts.
     const text = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
-    for (const [, spec] of text.matchAll(/(?:^|\n)\s*(?:import|export)[^"'`]*?from\s+["']([^"']+)["']/g)) {
+    // The pattern's one group always matches, so spec is never the default.
+    for (const [, spec = ""] of text.matchAll(/(?:^|\n)\s*(?:import|export)[^"'`]*?from\s+["']([^"']+)["']/g)) {
       const builtin = spec.startsWith("node:") && spec !== "node:child_process";
       const local = spec.startsWith(".") && !join(file, "..", spec).includes(`${join(CORE, "..")}adapters`) && join(file, "..", spec).startsWith(CORE);
       if (!builtin && !local) bad.push(`${relative(CORE, file)} imports ${spec}`);

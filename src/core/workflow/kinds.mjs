@@ -27,5 +27,5 @@ export const MODEL = /^[\w.-]+(\/[\w.:@-]+)+$/;
 // second of gateway/provider/model.
 export const defaultFamily = (model) => {
   const parts = String(model).split("/");
-  return (parts.length > 2 ? parts[1] : parts[0]).toLowerCase();
+  return ((parts.length > 2 ? parts[1] : parts[0]) ?? "").toLowerCase();
 };

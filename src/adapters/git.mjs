@@ -41,11 +41,12 @@ export function repoWorkState(dir) {
 }
 
 export function gitAdapter(cwd) {
-  const git = (args, opts = {}) => execFileSync("git", ["-C", cwd, ...args], { maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"], ...opts });
+  const git = (args) => execFileSync("git", ["-C", cwd, ...args], { maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  const text = (args) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] });
   return {
     resolveCommit(ref) {
       try {
-        return git(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], { encoding: "utf8" }).trim();
+        return text(["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`]).trim();
       } catch {
         throw new Error(`git: ${JSON.stringify(ref)} is not a commit in ${cwd}`);
       }
@@ -62,18 +63,18 @@ export function gitAdapter(cwd) {
     // The remote's default branch, such as origin/main, if it is known.
     defaultTarget(remote = "origin") {
       try {
-        return git(["symbolic-ref", "--short", `refs/remotes/${remote}/HEAD`], { encoding: "utf8" }).trim() || null;
+        return text(["symbolic-ref", "--short", `refs/remotes/${remote}/HEAD`]).trim() || null;
       } catch {
         return null;
       }
     },
     mergeBase(a, b) {
-      return git(["merge-base", a, b], { encoding: "utf8" }).trim();
+      return text(["merge-base", a, b]).trim();
     },
     // Paths changed between two commits, as git stores them (-z, so names
     // that git would quote come back unquoted).
     changedPaths(base, head) {
-      return git(["diff", "--name-only", "--no-renames", "-z", base, head], { encoding: "utf8" }).split("\0").filter(Boolean);
+      return text(["diff", "--name-only", "--no-renames", "-z", base, head]).split("\0").filter(Boolean);
     },
   };
 }

@@ -9,7 +9,7 @@ const FINDING_FIELDS = ["file", "line", "precondition", "scenario", "evidence"];
 const DECISION_FIELDS = ["rationale"];
 
 const t = {
-  object: (fields, { required = [] } = {}) => ({ kind: "object", fields, required }),
+  object: (fields, /** @type {{ required?: string[] }} */ { required = [] } = {}) => ({ kind: "object", fields, required }),
   login: () => ({ kind: "login" }),
   enumOf: (values, { nullable = false } = {}) => ({ kind: "enum", values, nullable }),
   int: (min, max) => ({ kind: "int", min, max }),

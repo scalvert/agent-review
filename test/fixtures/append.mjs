@@ -2,7 +2,8 @@
 //   node append.mjs <root> <repo> <key> <n> [timeoutMs]
 import { openLog } from "../../src/index.mjs";
 
-const [root, repo, key, n, timeoutMs] = process.argv.slice(2);
+// The tests pass every argument but the last.
+const [root, repo, key, n, timeoutMs] = /** @type {[string, string, string, string, string?]} */ (process.argv.slice(2));
 const log = openLog(root, { repo, key }, { lock: timeoutMs ? { timeoutMs: Number(timeoutMs) } : undefined });
 try {
   const r = log.append([{ type: "test.wrote", actor: `agent:writer-${n}`, data: { n: Number(n) } }]);

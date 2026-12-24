@@ -33,6 +33,7 @@ const A = "agent:test";
 
 // A completed, deps-patch review of a lockfile bump, and the facts that make
 // it eligible.
+/** @param {{ policy?: any, finding?: any, classify?: { category: string, probability: number } | null }} [options] */
 function eligibleCase({ policy = POLICY, finding = null, classify = { category: "deps-patch", probability: 0.95 } } = {}) {
   const repo = gitRepo(policy);
   repo.git("checkout", "-q", "main");
@@ -86,7 +87,7 @@ test("a trusted Dependabot patch bump with green checks is eligible, with proven
   assert.equal(e.provenance.observed.head, head);
   assert.equal(e.provenance.binding.head, head);
   assert.match(e.provenance.factsDigest, /^sha256:/);
-  assert.deepEqual(facts.dependencyChanges.map((d) => [d.name, d.from, d.to, d.change]), [
+  assert.deepEqual(facts.dependencyChanges?.map((d) => [d.name, d.from, d.to, d.change]), [
     ["lodash", "4.17.20", "4.17.21", "changed"],
     ["lodash", "4.17.20", "4.17.21", "changed"],
   ]);
@@ -144,7 +145,7 @@ test("an unresolved disqualifying finding blocks; a cleared one does not; a judg
   assert.equal(e.outcome, BLOCKED);
   assert.deepEqual(codes(e), ["disqualifying-finding"]);
   // Clearing a blocker overrides an independent verification: people only.
-  assert.throws(() => blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: A }), (e) => e.code === "workflow/forbidden");
+  assert.throws(() => blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: A }), (/** @type {any} */ e) => e.code === "workflow/forbidden");
   blocker.review.dispose({ finding: 1, as: "wrong", note: "it is the real package", actor: "human:steve" });
   assert.equal(evaluateEligibility({ state: blocker.review.read(), facts: blocker.facts }).outcome, ELIGIBLE);
   blocker.review.dispose({ finding: 1, as: "accepted", actor: A });
@@ -189,10 +190,10 @@ test("without merge enabled, nothing is eligible", () => {
 });
 
 test("missing required merge configuration is rejected", () => {
-  assert.throws(() => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true } } })), (e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules");
+  assert.throws(() => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true } } })), (/** @type {any} */ e) => e.code === POLICY_INVALID && e.errors[0].path === "actions.merge.rules");
   assert.throws(
     () => parsePolicy(JSON.stringify({ version: 1, actions: { merge: { enabled: true, rules: [{ name: "r", categories: [], authors: ["x"] }] } } })),
-    (e) => e.code === POLICY_INVALID && JSON.stringify(e.errors.map((x) => x.path)) === JSON.stringify(["actions.merge.rules[0].categories", "actions.merge.rules[0].paths"]),
+    (/** @type {any} */ e) => e.code === POLICY_INVALID && JSON.stringify(e.errors.map((x) => x.path)) === JSON.stringify(["actions.merge.rules[0].categories", "actions.merge.rules[0].paths"]),
   );
 });
 
@@ -203,7 +204,7 @@ test("dry run: eligible only if a fresh recheck matches; a head that moved in be
   assert.deepEqual(ok.result, { merged: false, dryRun: true, wouldMerge: { repo: REF.repo, number: 9, sha: head } });
   assert.equal(ok.simulated, false, "fetched facts are a real decision");
   const fromFile = with_(facts, { source: "file" });
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: fromFile }) }), (e) => e.reasons.some((r) => /facts source changed/.test(r.message)), "a recheck from a file cannot stand in for fetched facts");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: fromFile }) }), (/** @type {any} */ e) => e.reasons.some((r) => /facts source changed/.test(r.message)), "a recheck from a file cannot stand in for fetched facts");
   const sim = evaluateEligibility({ state, facts: fromFile });
   assert.equal(sim.provenance.factsSource, "file");
   assert.equal(prepareMerge({ eligibility: sim, recheck: () => sim }).simulated, true);
@@ -211,13 +212,13 @@ test("dry run: eligible only if a fresh recheck matches; a head that moved in be
   const moved = with_(facts, { head: "c".repeat(40) });
   assert.throws(
     () => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: moved }), repo: REF.repo, number: 9 }),
-    (e) => e.code === REFUSED && e.reasons.some((r) => r.code === "stale-eligibility" && /head/.test(r.message)) && e.reasons.some((r) => r.code === "no-longer-eligible"),
+    (/** @type {any} */ e) => e.code === REFUSED && e.reasons.some((r) => r.code === "stale-eligibility" && /head/.test(r.message)) && e.reasons.some((r) => r.code === "no-longer-eligible"),
   );
   const approved = with_(facts, { approvals: { count: 1, required: 0 } });
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: approved }), repo: REF.repo, number: 9 }), (e) => e.reasons.some((r) => /approvals changed/.test(r.message)), "even a change that looks harmless needs a new decision");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => evaluateEligibility({ state, facts: approved }), repo: REF.repo, number: 9 }), (/** @type {any} */ e) => e.reasons.some((r) => /approvals changed/.test(r.message)), "even a change that looks harmless needs a new decision");
   const blocked = evaluateEligibility({ state, facts: with_(facts, { branchProtection: { known: false } }) });
-  assert.throws(() => prepareMerge({ eligibility: blocked, recheck: () => blocked }), (e) => e.reasons[0].code === "not-eligible");
-  assert.throws(() => prepareMerge({ eligibility, recheck: () => eligibility, executor: { name: "real", merge: () => ({ merged: true }) } }), (e) => e.reasons[0].code === "no-executor", "only dry runs are possible");
+  assert.throws(() => prepareMerge({ eligibility: blocked, recheck: () => blocked }), (/** @type {any} */ e) => e.reasons[0].code === "not-eligible");
+  assert.throws(() => prepareMerge({ eligibility, recheck: () => eligibility, executor: { name: "real", merge: () => ({ merged: true }) } }), (/** @type {any} */ e) => e.reasons[0].code === "no-executor", "only dry runs are possible");
   assert.equal(dryRunExecutor.dryRun, true);
 });
 
@@ -286,7 +287,7 @@ test("a disputed finding: rejecting it drops it; approving it makes it real, and
 test("once the change is classified, only a person can change its category", () => {
   const { review, head } = eligibleCase({ classify: { category: "security-sensitive", probability: 0.95 } });
   const cls = (category, actor) => review.classify({ category, probability: 0.99, rationale: "r", classifier: { model: "openai/gpt-5.5" }, head, actor });
-  assert.throws(() => cls("deps-patch", A), (e) => e.code === "workflow/forbidden");
+  assert.throws(() => cls("deps-patch", A), (/** @type {any} */ e) => e.code === "workflow/forbidden");
   assert.equal(review.read().rounds[1].classification.category, "security-sensitive");
   cls("deps-patch", "human:steve");
   assert.equal(review.read().rounds[1].classification.category, "deps-patch");
@@ -305,14 +306,14 @@ test("the npm adapter fails closed on what is not a plain version step", () => {
     repo.write("package-lock.json", lockText);
     return repo.commit("change");
   };
-  const changes = (head) => npmDependencyChanges(repo.adapter, base, head).map((c) => [c.name, c.change, c.detail ?? null]);
+  const changes = (head) => (npmDependencyChanges(repo.adapter, base, head) ?? []).map((c) => [c.name, c.change, c.detail ?? null]);
 
   const swapped = at({ name: "w", dependencies: { lodash: "^4.17.20" } }, lock(lodash("4.17.20", { resolved: "https://evil.example/lodash.tgz", integrity: "sha512-evil" })));
   assert.deepEqual(changes(swapped), [["lodash", "other", "resolved, integrity changed without a version change"]]);
 
   const otherHost = at({ name: "w", dependencies: { lodash: "^4.17.21" } }, lock(lodash("4.17.21", { resolved: "https://evil.example/lodash-4.17.21.tgz" })));
-  assert.equal(changes(otherHost)[0][1], "other");
-  assert.match(changes(otherHost)[0][2], /registry changed from registry\.npmjs\.org to evil\.example/);
+  assert.equal(changes(otherHost)[0]?.[1], "other");
+  assert.match(String(changes(otherHost)[0]?.[2]), /registry changed from registry\.npmjs\.org to evil\.example/);
 
   const installScript = at({ name: "w", dependencies: { lodash: "^4.17.21" } }, lock(lodash("4.17.21", { hasInstallScript: true })));
   assert.deepEqual(changes(installScript)[0], ["lodash", "other", "hasInstallScript changed"]);

@@ -45,6 +45,11 @@ const rel = (base, p) => relative(base, p) || ".";
 // One review's work directory, assessed now. null if it has none.
 // ownLock: the caller holds the review's lock, so the lock file is not a
 // reason to keep it.
+/**
+ * @param {string} root
+ * @param {{ repo: string, key: string }} ref
+ * @param {{ now?: number | undefined, idleDays?: number | undefined, host?: { state: string, reason?: string | null } | null | undefined, checkRepo?: ((path: string) => { code: string, message: string }[]) | undefined, ownLock?: boolean | undefined }} [options]
+ */
 export function assessWorkdir(root, ref, { now = Date.now(), idleDays = DEFAULT_IDLE_DAYS, host = null, checkRepo = () => [], ownLock = false } = {}) {
   const paths = reviewPaths(root, ref);
   let st;
@@ -53,7 +58,7 @@ export function assessWorkdir(root, ref, { now = Date.now(), idleDays = DEFAULT_
   } catch {
     return null;
   }
-  const base = { repo: ref.repo, key: ref.key, path: paths.work, bytes: 0, idleDays: null, lastActivityAt: null, host, review: null, leases: readLeases(root, ref, { now }) };
+  const base = { repo: ref.repo, key: ref.key, path: paths.work, bytes: 0, idleDays: null, lastActivityAt: null, host, review: /** @type {{ status: string, round: any, waitingOn: string | null } | null} */ (null), leases: readLeases(root, ref, { now }) };
   // Only a real directory is a work directory. A link is never walked or
   // removed: what it points to is not the harness's to delete.
   if (!st.isDirectory()) return { ...base, status: "protected", removable: false, reasons: [{ code: "not-a-directory", message: `${paths.work} is not a directory; remove it by hand if it is not needed` }] };
@@ -97,6 +102,10 @@ export function assessWorkdir(root, ref, { now = Date.now(), idleDays = DEFAULT_
 }
 
 // Every work directory and its status, without changing anything.
+/**
+ * @param {string} root
+ * @param {{ now?: number | undefined, idleDays?: number | undefined, repo?: string | null | undefined, hostState?: ((ref: { repo: string, key: string }) => { state: string, reason?: string | null } | null) | undefined, checkRepo?: ((path: string) => { code: string, message: string }[]) | undefined }} [options]
+ */
 export function planGc(root, { now = Date.now(), idleDays = DEFAULT_IDLE_DAYS, repo = null, hostState = () => null, checkRepo = () => [] } = {}) {
   if (!Number.isInteger(idleDays) || idleDays < 0) throw new StoreError(INVALID, `idleDays must be a whole number of days, 0 or more, got ${JSON.stringify(idleDays)}`);
   const items = [];
@@ -129,6 +138,11 @@ const sum = (items) => items.reduce((n, i) => n + i.bytes, 0);
 // A directory that cannot be removed is reported as failed, with the error,
 // and its leases are left alone. It may be partly removed. The run goes on
 // to the next directory, so one failure never hides the others' results.
+/**
+ * @param {string} root
+ * @param {any} plan
+ * @param {{ now?: number | undefined, checkRepo?: ((path: string) => { code: string, message: string }[]) | undefined }} [options]
+ */
 export function applyGc(root, plan, { now = Date.now(), checkRepo = () => [] } = {}) {
   const realRoot = realpathSync(root);
   const items = plan.items.map((item) => {
@@ -145,7 +159,8 @@ export function applyGc(root, plan, { now = Date.now(), checkRepo = () => [] } =
           const fresh = assessWorkdir(root, item, { now, idleDays: plan.idleDays, host: item.host, checkRepo, ownLock: true });
           if (!fresh) return { ...item, removed: true, reasons: [...item.reasons, { code: "gone", message: "already removed" }] };
           if (!fresh.removable) return { ...fresh, removed: false };
-          if (Date.parse(fresh.lastActivityAt) > Date.parse(item.lastActivityAt)) return kept(fresh, "changed", "the work directory changed after the plan was made");
+          // A removable item is a real directory, so it has an activity time.
+          if (Date.parse(/** @type {string} */ (fresh.lastActivityAt)) >Date.parse(item.lastActivityAt)) return kept(fresh, "changed", "the work directory changed after the plan was made");
           rmSync(paths.work, { recursive: true });
           pruneLeases(root, item, { now });
           return { ...fresh, removed: true };

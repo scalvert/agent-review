@@ -29,7 +29,7 @@ const ev = (n, actor = "agent:test") => ({ type: "test.wrote", actor, data: { n 
 // A reducer that counts events and keeps their values in order.
 const counting = { reducer: (s, e) => ({ count: s.count + 1, values: [...s.values, e.data.n] }), initial: { count: 0, values: [] }, reducerVersion: "count/1" };
 
-const code = (c) => (e) => e.code === c;
+const code = (c) => (/** @type {any} */ e) => e.code === c;
 
 test("paths: v2 lives under v2/, with the v1 key encoding", () => {
   const r = "/state";
@@ -100,7 +100,7 @@ test("expectSeq: an append fails if the log moved since the caller read it", () 
   log.append([ev(1)]);
   const { seq } = log.read();
   log.append([ev(2)]);
-  assert.throws(() => log.append([ev(3)], { expectSeq: seq }), (e) => e.code === CONFLICT && e.details.seq === 2);
+  assert.throws(() => log.append([ev(3)], { expectSeq: seq }), (/** @type {any} */ e) => e.code === CONFLICT && e.details.seq === 2);
   assert.deepEqual(log.append([ev(3)], { expectSeq: 2 }).seqs, [3]);
 });
 
@@ -125,7 +125,7 @@ test("a crash partway through a batch drops the whole batch, and the retry write
   log.append([ev(2), ev(3)], { opId: "batch" });
   // Keep only the batch's first line, as if the write stopped there.
   const lines = readFileSync(log.paths.log, "utf8").split("\n");
-  writeFileSync(log.paths.log, `${lines[0]}\n${lines[1]}\n${lines[2].slice(0, 20)}`);
+  writeFileSync(log.paths.log, `${lines[0]}\n${lines[1]}\n${lines[2]?.slice(0, 20)}`);
   const read = log.read();
   assert.equal(read.seq, 1, "the partial batch does not count");
   assert.deepEqual(read.recovered.map((r) => r.kind), ["partial-last-line", "partial-batch"]);
@@ -144,7 +144,7 @@ test("a bad line in the middle is corruption: reading and writing fail, and noth
   lines[0] = "{not json";
   writeFileSync(log.paths.log, lines.join("\n"));
   const before = readFileSync(log.paths.log, "utf8");
-  assert.throws(() => log.read(), (e) => e.code === CORRUPT && e.details.line === 1);
+  assert.throws(() => log.read(), (/** @type {any} */ e) => e.code === CORRUPT && e.details.line === 1);
   assert.throws(() => log.append([ev(3)]), code(CORRUPT));
   assert.equal(readFileSync(log.paths.log, "utf8"), before);
 });
@@ -155,7 +155,7 @@ test("a gap in sequence numbers is corruption", () => {
   log.append([ev(2)]);
   const lines = readFileSync(log.paths.log, "utf8").trimEnd().split("\n");
   writeFileSync(log.paths.log, `${lines[1]}\n`);
-  assert.throws(() => log.read(), (e) => e.code === CORRUPT && /no gaps/.test(e.message));
+  assert.throws(() => log.read(), (/** @type {any} */ e) => e.code === CORRUPT && /no gaps/.test(e.message));
 });
 
 test("the snapshot is a cache: missing, stale or from another reducer version, it is rebuilt", () => {
