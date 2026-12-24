@@ -37,7 +37,17 @@ if (issue.body.includes("!`") || issue.title.includes("!`")) {
 
 await run({
   name: `issue-${issueNumber}`,
-  agent: claudeCode("opus"),
+  // The agent runs headless, so any command outside the allow list is refused
+  // and cannot be approved. The deny list enforces the AGENTS.md "Never" rules.
+  agent: claudeCode("opus", {
+    permissionMode: "acceptEdits",
+    config: {
+      permissions: {
+        allow: ["Bash(npm:*)", "Bash(npx:*)", "Bash(node:*)", "Bash(git:*)"],
+        deny: ["Bash(git push:*)", "Bash(npm publish:*)", "Bash(gh:*)"],
+      },
+    },
+  }),
   sandbox: seatbelt(),
   branchStrategy: { type: "branch", branch: branchArg ?? `issue-${issueNumber}` },
   promptFile: "./.sandcastle/prompt.md",
