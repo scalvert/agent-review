@@ -4,9 +4,9 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 1. Source text from scalvert/skills (by hand)
 
-- [ ] 1.1 Copy the eight lens prompts from `scalvert/skills` `cli/src/lenses/` into `skills/self-review/lenses/` and `skills/code-review/lenses/`. Verify: both directories hold the same eight files, byte for byte.
-- [ ] 1.2 Write `skills/self-review/decisions.md` and `skills/code-review/decisions.md` from the four rubric paragraphs in `scalvert/skills` `cli/src/classify.mjs` (verification, severity, triage and origin). Verify: every label in `src/core/workflow/kinds` appears in the file under its kind.
-- [ ] 1.3 Copy the current `self-review`, `code-review` and `address-review-comments` SKILL.md files, with their partials expanded, into `openspec/changes/move-review-skills-into-ptal/reference/` as the starting text for group 4. Verify: the three files exist and contain no `{{>` partial markers.
+- [x] 1.1 Copy the eight lens prompts from `scalvert/skills` `cli/src/lenses/` into `skills/self-review/lenses/` and `skills/code-review/lenses/`. Verify: both directories hold the same eight files, byte for byte.
+- [x] 1.2 Write `skills/self-review/decisions.md` and `skills/code-review/decisions.md` from the four rubric paragraphs in `scalvert/skills` `cli/src/classify.mjs` (verification, severity, triage and origin). Verify: every label in `src/core/workflow/kinds` appears in the file under its kind.
+- [x] 1.3 Copy the current `self-review`, `code-review` and `address-review-comments` SKILL.md files, with their partials expanded, into `openspec/changes/move-review-skills-into-ptal/reference/` as the starting text for group 7. Verify: the three files exist and contain no `{{>` partial markers.
 
 ## 2. Host adapter interface and GitHub adapter
 
