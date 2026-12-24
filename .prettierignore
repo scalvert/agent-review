@@ -1,0 +1,5 @@
+dist/
+coverage/
+CHANGELOG.md
+# The factory's own scripts: agents in the sandbox must not edit them.
+.sandcastle/
