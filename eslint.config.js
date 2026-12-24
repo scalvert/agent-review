@@ -35,5 +35,14 @@ export default [
       'jsdoc/reject-any-type': 'off',
     },
   },
+  {
+    // In TypeScript the signature carries the types, so JSDoc need not repeat
+    // them.
+    files: ['**/*.ts'],
+    rules: {
+      'jsdoc/require-param-type': 'off',
+      'jsdoc/require-returns-type': 'off',
+    },
+  },
   prettier,
 ];

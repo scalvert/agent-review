@@ -10,10 +10,14 @@ const DEFAULT_POLICY = { version: 1 };
 /**
  * A git repository with a policy on main and one commit on a feature branch.
  * @param {any} [policy] The policy to commit, or null for none.
+ * @param {string} [directory] Where to create it: a new temporary directory unless given.
  * @returns {{ dir: string, git: (...gitArguments: string[]) => string, write: (file: string, text: string) => void, commit: (message: string) => string, head: string, adapter: any }} The repository, helpers to change it, and the feature head.
  */
-export function gitRepo(policy = DEFAULT_POLICY) {
-  const directory = mkdtempSync(path.join(tmpdir(), 'wf-repo-'));
+export function gitRepo(
+  policy = DEFAULT_POLICY,
+  directory = mkdtempSync(path.join(tmpdir(), 'wf-repo-'))
+) {
+  mkdirSync(directory, { recursive: true });
   const git = (...gitArguments) =>
     execFileSync(
       'git',
