@@ -6,8 +6,12 @@
 // main() itself. The bin is main.mjs. A refused step prints
 // {"error": {code, message, reasons}} on stderr and exits 1; a usage error
 // exits 2.
+//
+// Commander parses the command line. The usage text, each command's help
+// and every usage error keep the wording they had before commander, so what
+// people and agents see does not change.
 import { readFileSync } from 'node:fs';
-import { parseArgs } from 'node:util';
+import { Command, CommanderError } from 'commander';
 import { gitAdapter, repoWorkState } from '../adapters/git.mjs';
 import {
   inbox,
@@ -534,41 +538,222 @@ function usage() {
   return lines.join('\n');
 }
 
+// Commander prints nothing itself: the usage and every error are worded here.
+const SILENT = { writeOut: () => {}, writeErr: () => {}, outputError: () => {} };
+
+/**
+ * Settings every command shares: no built-in help, no output of its own, and
+ * errors thrown to main() rather than exiting the process.
+ * @param {Command} command The command.
+ * @returns {Command} The same command.
+ */
+function quiet(command) {
+  return command
+    .helpOption(false)
+    .helpCommand(false)
+    .configureOutput(SILENT)
+    .showSuggestionAfterError(false)
+    .exitOverride();
+}
+
+/**
+ * How an option is named in a message: -h, --help when it has a short form.
+ * @param {import('commander').Option} option The option.
+ * @returns {string} Its name.
+ */
+const shown = (option) => (option.short ? `${option.short}, ${option.long}` : String(option.long));
+
+/**
+ * One command, such as review start: its own options, and usage errors worded
+ * as the command line always has.
+ */
+class Leaf extends Command {
+  /**
+   * @param {string} name The command's full name, such as review start.
+   * @param {(name: string) => void} onParse Called when this command parses its options.
+   */
+  constructor(name, onParse) {
+    super(name.split(' ').at(-1));
+    this.fullName = name;
+    this.onParse = onParse;
+  }
+
+  /**
+   * Reads the arguments in order and refuses the first that is a positional
+   * argument, or an option whose value looks like an option, such as
+   * --reason --json: the caller most likely forgot the value. Commander would
+   * take --json as the value; --reason=--json says it is meant. At an option
+   * this command does not have, commander reports the error instead, so the
+   * first problem is the one named.
+   * @param {string[]} cliArguments This command's arguments.
+   * @returns {{ operands: string[], unknown: string[] }} Commander's parse.
+   */
+  parseOptions(cliArguments) {
+    this.onParse(this.fullName);
+    for (let index = 0; index < cliArguments.length; index += 1) {
+      const argument = cliArguments[index] ?? '';
+      const positional =
+        argument === '--'
+          ? cliArguments[index + 1]
+          : argument === '-' || !argument.startsWith('-')
+            ? argument
+            : undefined;
+      if (argument === '--' && positional === undefined) break;
+      if (positional !== undefined) {
+        throw new UsageError(
+          `Unexpected argument '${positional}'. This command does not take positional arguments`
+        );
+      }
+      const [flag = argument] = argument.startsWith('--') ? argument.split('=', 1) : [argument];
+      const option = this.options.find((o) => o.long === flag || o.short === flag);
+      if (!option || (flag !== argument && !option.required)) break;
+      if (flag !== argument || !option.required) continue;
+      const value = cliArguments[index + 1];
+      if (value !== undefined && value.length > 1 && value.startsWith('-')) {
+        throw new UsageError(
+          [
+            `Option '${shown(option)}' argument is ambiguous.`,
+            `Did you forget to specify the option argument for '${option.long}'?`,
+            `To specify an option argument starting with a dash use '${option.long}=-XYZ'.`,
+          ].join('\n')
+        );
+      }
+      index += 1;
+    }
+    return super.parseOptions(cliArguments);
+  }
+
+  /**
+   * A commander error as the usage error the command line gives.
+   * @param {CommanderError} error Commander's error.
+   * @returns {UsageError} The usage error.
+   */
+  usageError(error) {
+    switch (error.code) {
+      case 'commander.unknownOption': {
+        // Commander names the whole argument, such as --json=1 or --bogus=1.
+        const flag = error.message.slice("error: unknown option '".length, -1);
+        const name = flag.startsWith('--') ? (flag.split('=', 1)[0] ?? flag) : flag;
+        // A flag given a value with = is known, but takes none.
+        const known = flag.includes('=') && this.options.find((o) => o.long === name);
+        return new UsageError(
+          known ? `Option '${shown(known)}' does not take an argument` : `Unknown option '${name}'`
+        );
+      }
+      case 'commander.optionMissingArgument': {
+        return new UsageError(error.message.replace(/^error: option/, 'Option'));
+      }
+      case 'commander.excessArguments': {
+        return new UsageError(
+          `Unexpected argument '${this.args[0]}'. This command does not take positional arguments`
+        );
+      }
+      default: {
+        return new UsageError(error.message.replace(/^error: /, ''));
+      }
+    }
+  }
+}
+
+/**
+ * The command line: a commander program with one command for each entry in
+ * COMMANDS.
+ * @param {(name: string) => void} onParse Called with a command's name when it parses its options.
+ * @param {(name: string, o: Record<string, any>) => void} onRun Called with a command's name and options to run it.
+ * @returns {Command} The program.
+ */
+function program(onParse, onRun) {
+  const root = quiet(new Command('agent-review'));
+  const groups = /** @type {Map<string, Command>} */ (new Map());
+  for (const [name, spec] of Object.entries(COMMANDS)) {
+    const words = name.split(' ');
+    let parent = root;
+    if (words.length > 1) {
+      const group = words[0] ?? '';
+      parent = groups.get(group) ?? quiet(new Command(group));
+      if (!groups.has(group)) {
+        groups.set(group, parent);
+        root.addCommand(parent);
+      }
+    }
+    const leaf = new Leaf(name, onParse);
+    quiet(leaf).allowExcessArguments(false);
+    leaf.exitOverride((error) => {
+      throw leaf.usageError(error);
+    });
+    const options = Object.entries({ ...COMMON, ...spec.options });
+    for (const [option, definition] of options) {
+      const short = 'short' in definition ? `-${definition.short}, ` : '';
+      leaf.option(`${short}--${option}${definition.type === 'string' ? ' <value>' : ''}`);
+    }
+    leaf.action(() => {
+      const values = leaf.opts();
+      const o = /** @type {Record<string, any>} */ ({});
+      for (const option of leaf.options) {
+        const value = values[option.attributeName()];
+        if (value !== undefined) o[option.name()] = value;
+      }
+      onRun(name, o);
+    });
+    parent.addCommand(leaf);
+  }
+  return root;
+}
+
 /**
  * Runs one command.
  * @param {any[]} argv The arguments after the program name.
  * @param {{ env?: Record<string, string | undefined>, stdout?: any, stderr?: any }} [io] The environment and where output goes.
  * @returns {number} The exit code: 0, 1 when refused or failed, 2 for a usage error.
  */
-export function main(
-  argv,
-  { env: environment = process.env, stdout = process.stdout, stderr = process.stderr } = {}
-) {
-  const pair = `${argv[0]} ${argv[1]}`;
-  const name = Object.hasOwn(COMMANDS, pair) ? pair : argv[0];
-  const command = COMMANDS[name];
-  if (!command) {
-    (argv.length > 0 && !['-h', '--help', 'help'].includes(argv[0]) ? stderr : stdout).write(
-      `${usage()}\n`
-    );
-    return argv.length > 0 && !['-h', '--help', 'help'].includes(argv[0]) ? 2 : 0;
+export function main(argv, io = {}) {
+  const { stdout = process.stdout, stderr = process.stderr } = io;
+  if (argv.length === 0 || ['-h', '--help', 'help'].includes(argv[0])) {
+    stdout.write(`${usage()}\n`);
+    return 0;
   }
-  const rest = argv.slice(name.split(' ').length);
+  let exitCode = 2;
+  let parsing = null;
+  const cli = program(
+    (name) => {
+      parsing = name;
+    },
+    (name, o) => {
+      exitCode = runCommand(name, o, io);
+    }
+  );
+  try {
+    cli.parse(argv.map(String), { from: 'user' });
+    return exitCode;
+  } catch (error) {
+    if (parsing && error instanceof UsageError) {
+      stderr.write(`agent-review ${parsing}: ${error.message}\n`);
+      return 2;
+    }
+    // No command was named, or it does not exist.
+    if (error instanceof CommanderError) {
+      stderr.write(`${usage()}\n`);
+      return 2;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Runs one command whose options are parsed.
+ * @param {string} name The command, such as review start.
+ * @param {Record<string, any>} o Its options.
+ * @param {{ env?: Record<string, string | undefined>, stdout?: any, stderr?: any }} io The environment and where output goes.
+ * @returns {number} The exit code.
+ */
+function runCommand(
+  name,
+  o,
+  { env: environment = process.env, stdout = process.stdout, stderr = process.stderr }
+) {
+  const command = COMMANDS[name];
   let isTextOut = false;
   try {
-    let parsed;
-    try {
-      parsed = parseArgs({
-        args: rest,
-        options: { ...COMMON, ...command.options },
-        strict: true,
-        allowPositionals: false,
-      });
-    } catch (error) {
-      throw new UsageError(error.message);
-    }
-    // The options depend on the command, so parseArgs cannot type them.
-    const o = /** @type {Record<string, any>} */ (parsed.values);
     if (o.help) {
       stdout.write(
         `agent-review ${name}: ${command.summary}\nOptions: ${
