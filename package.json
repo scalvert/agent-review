@@ -43,6 +43,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "prepublishOnly": "npm run build",
+    "pretest": "npm run build",
     "test": "vitest run",
     "test:package": "node scripts/smoke-test-package.mjs",
     "test:watch": "vitest",
@@ -62,6 +63,7 @@
     "@types/node": "^22.20.8",
     "@typescript-eslint/eslint-plugin": "^8.77.0",
     "@typescript-eslint/parser": "^8.77.0",
+    "bintastic": "^4.2.1",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-jsdoc": "^64.5.4",
@@ -72,5 +74,8 @@
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "commander": "^12.1.0"
   }
 }

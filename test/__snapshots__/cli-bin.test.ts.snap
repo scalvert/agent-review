@@ -1,0 +1,1239 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a refused step exits 1 with its reason > as JSON on stderr 1`] = `
+{
+  "error": {
+    "code": "workflow/refused",
+    "message": "the panel is not complete",
+    "reasons": [
+      {
+        "code": "run-missing",
+        "message": "slot correctness (correctness) has not run",
+        "slot": "correctness",
+      },
+      {
+        "code": "run-missing",
+        "message": "slot correctness-2 (correctness) has not run",
+        "slot": "correctness-2",
+      },
+      {
+        "code": "too-few-reviewers",
+        "have": 0,
+        "message": "0 successful reviewer runs; the policy needs 1",
+        "need": 1,
+      },
+      {
+        "code": "too-few-families",
+        "have": [],
+        "message": "reviewers came from 0 model families (none); the policy needs 2",
+        "need": 2,
+      },
+    ],
+  },
+}
+`;
+
+exports[`a refused step exits 1 with its reason > as text with --text 1`] = `
+"refused: the panel is not complete
+  - slot correctness (correctness) has not run
+  - slot correctness-2 (correctness) has not run
+  - 0 successful reviewer runs; the policy needs 1
+  - reviewers came from 0 model families (none); the policy needs 2"
+`;
+
+exports[`each command > a person accepts a gap and resolves an escalation > review accept-gap 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "reviewing",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "advance"
+    },
+    "human": [
+      {
+        "escalation": "E1",
+        "code": "escalation-path",
+        "ask": "src/a.js matches escalation.paths src/**; a person must review it"
+      }
+    ]
+  }
+}"
+`;
+
+exports[`each command > a person accepts a gap and resolves an escalation > review resolve 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "reviewing",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "advance"
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > eligibility check and merge dry-run, from a facts file > eligibility check --text 1`] = `"eligible (rule dependabot-npm-patch); simulated from file facts"`;
+
+exports[`each command > eligibility check and merge dry-run, from a facts file > eligibility check 1`] = `
+"{
+  "outcome": "eligible",
+  "reasons": [],
+  "provenance": {
+    "round": 1,
+    "binding": {
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "policyDigest": "sha256:<digest>",
+      "policySourceDigest": "sha256:<digest>"
+    },
+    "observed": {
+      "at": "<time>",
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "policyDigest": "sha256:<digest>",
+      "checks": "sha256:<digest>",
+      "approvals": {
+        "count": 0,
+        "required": 0
+      }
+    },
+    "factsDigest": "sha256:<digest>",
+    "factsSource": "file",
+    "rule": "dependabot-npm-patch"
+  }
+}"
+`;
+
+exports[`each command > eligibility check and merge dry-run, from a facts file > merge dry-run 1`] = `
+"{
+  "executor": "dry-run",
+  "simulated": true,
+  "decidedOn": {
+    "round": 1,
+    "binding": {
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "policyDigest": "sha256:<digest>",
+      "policySourceDigest": "sha256:<digest>"
+    },
+    "observed": {
+      "at": "<time>",
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "policyDigest": "sha256:<digest>",
+      "checks": "sha256:<digest>",
+      "approvals": {
+        "count": 0,
+        "required": 0
+      }
+    },
+    "factsDigest": "sha256:<digest>",
+    "factsSource": "file",
+    "rule": "dependabot-npm-patch"
+  },
+  "recheckedOn": {
+    "round": 1,
+    "binding": {
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "policyDigest": "sha256:<digest>",
+      "policySourceDigest": "sha256:<digest>"
+    },
+    "observed": {
+      "at": "<time>",
+      "head": "<sha>",
+      "mergeBase": "<sha>",
+      "target": {
+        "ref": "main",
+        "commit": "<sha>"
+      },
+      "policyDigest": "sha256:<digest>",
+      "checks": "sha256:<digest>",
+      "approvals": {
+        "count": 0,
+        "required": 0
+      }
+    },
+    "factsDigest": "sha256:<digest>",
+    "factsSource": "file",
+    "rule": "dependabot-npm-patch"
+  },
+  "result": {
+    "merged": false,
+    "dryRun": true,
+    "wouldMerge": {
+      "repo": "acme/widgets",
+      "number": "7",
+      "sha": "<sha>"
+    }
+  }
+}"
+`;
+
+exports[`each command > policy check, of a file and of the trusted policy > policy check --file 1`] = `
+"{
+  "valid": true,
+  "version": 1,
+  "warnings": [],
+  "policy": {
+    "version": 1,
+    "review": {
+      "defaultDepth": null,
+      "minDepth": "quick",
+      "deepPaths": [],
+      "requiredLenses": [
+        "correctness"
+      ],
+      "minReviewers": 2,
+      "maxRounds": 3
+    },
+    "independence": {
+      "minFamilies": 2,
+      "verifier": "family",
+      "secondVerifierForBlockers": false
+    },
+    "evidence": {
+      "finding": [
+        "file",
+        "line",
+        "precondition",
+        "scenario",
+        "evidence"
+      ],
+      "decision": [
+        "rationale"
+      ]
+    },
+    "thresholds": {
+      "report": 0.7,
+      "classify": 0.8
+    },
+    "escalation": {
+      "paths": [
+        "agent-review.json"
+      ],
+      "categories": [
+        "policy",
+        "security-sensitive"
+      ]
+    },
+    "actions": {
+      "post": false,
+      "merge": {
+        "enabled": false,
+        "disqualifying": [
+          "blocker",
+          "should-fix"
+        ],
+        "rules": []
+      }
+    }
+  },
+  "effectiveDigest": "sha256:<digest>"
+}"
+`;
+
+exports[`each command > policy check, of a file and of the trusted policy > policy check 1`] = `
+"{
+  "valid": true,
+  "source": {
+    "kind": "repo",
+    "path": "agent-review.json",
+    "ref": "main",
+    "commit": "<sha>",
+    "digest": "sha256:<digest>"
+  },
+  "warnings": [],
+  "policy": {
+    "version": 1,
+    "review": {
+      "defaultDepth": null,
+      "minDepth": "quick",
+      "deepPaths": [],
+      "requiredLenses": [
+        "correctness"
+      ],
+      "minReviewers": 1,
+      "maxRounds": 3
+    },
+    "independence": {
+      "minFamilies": 2,
+      "verifier": "family",
+      "secondVerifierForBlockers": false
+    },
+    "evidence": {
+      "finding": [
+        "file",
+        "line",
+        "precondition",
+        "scenario",
+        "evidence"
+      ],
+      "decision": [
+        "rationale"
+      ]
+    },
+    "thresholds": {
+      "report": 0.7,
+      "classify": 0.8
+    },
+    "escalation": {
+      "paths": [
+        "agent-review.json"
+      ],
+      "categories": [
+        "policy",
+        "security-sensitive"
+      ]
+    },
+    "actions": {
+      "post": false,
+      "merge": {
+        "enabled": false,
+        "disqualifying": [
+          "blocker",
+          "should-fix"
+        ],
+        "rules": []
+      }
+    }
+  },
+  "effectiveDigest": "sha256:<digest>",
+  "proposed": null,
+  "escalations": []
+}"
+`;
+
+exports[`each command > review workdir, workdirs and gc > gc --apply 1`] = `
+"{
+  "applied": true,
+  "actor": "agent:test",
+  "idleDays": 0,
+  "items": [
+    {
+      "repo": "acme/widgets",
+      "key": "7",
+      "path": "<tmp>/state/v2/acme/widgets/7/work",
+      "bytes": 0,
+      "idleDays": 0,
+      "lastActivityAt": "<time>",
+      "host": null,
+      "review": {
+        "status": "reviewing",
+        "round": 1,
+        "waitingOn": "agent"
+      },
+      "leases": [
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        },
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        }
+      ],
+      "status": "in-use",
+      "removable": false,
+      "reasons": [
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        },
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        }
+      ],
+      "removed": false
+    }
+  ],
+  "bytes": {
+    "removed": 0,
+    "kept": 0
+  }
+}"
+`;
+
+exports[`each command > review workdir, workdirs and gc > gc 1`] = `
+"{
+  "applied": false,
+  "idleDays": 0,
+  "items": [
+    {
+      "repo": "acme/widgets",
+      "key": "7",
+      "path": "<tmp>/state/v2/acme/widgets/7/work",
+      "bytes": 0,
+      "idleDays": 0,
+      "lastActivityAt": "<time>",
+      "host": null,
+      "review": {
+        "status": "reviewing",
+        "round": 1,
+        "waitingOn": "agent"
+      },
+      "leases": [
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        },
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        }
+      ],
+      "status": "in-use",
+      "removable": false,
+      "reasons": [
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        },
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        }
+      ]
+    }
+  ],
+  "bytes": {
+    "removable": 0,
+    "kept": 0
+  }
+}"
+`;
+
+exports[`each command > review workdir, workdirs and gc > review workdir --text 1`] = `
+"<tmp>/state/v2/acme/widgets/7/work
+lease <id> until <time>"
+`;
+
+exports[`each command > review workdir, workdirs and gc > review workdir 1`] = `
+"{
+  "path": "<tmp>/state/v2/acme/widgets/7/work",
+  "created": true,
+  "lease": {
+    "schema": "agent-review.lease/v1",
+    "id": "<id>",
+    "actor": "agent:test",
+    "pid": null,
+    "acquiredAt": "<time>",
+    "renewedAt": "<time>",
+    "expiresAt": "<time>",
+    "renewed": false
+  }
+}"
+`;
+
+exports[`each command > review workdir, workdirs and gc > workdirs --text 1`] = `
+"1 work directory; gc may remove 0, 0 B
+  in-use    acme/widgets 7  0 B  leased by agent:test until <time>; leased by agent:test until <time>"
+`;
+
+exports[`each command > review workdir, workdirs and gc > workdirs 1`] = `
+"{
+  "idleDays": 0,
+  "items": [
+    {
+      "repo": "acme/widgets",
+      "key": "7",
+      "path": "<tmp>/state/v2/acme/widgets/7/work",
+      "bytes": 0,
+      "idleDays": 0,
+      "lastActivityAt": "<time>",
+      "host": null,
+      "review": {
+        "status": "reviewing",
+        "round": 1,
+        "waitingOn": "agent"
+      },
+      "leases": [
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        },
+        {
+          "id": "<id>",
+          "actor": "agent:test",
+          "pid": null,
+          "acquiredAt": "<time>",
+          "expiresAt": "<time>",
+          "live": true,
+          "why": null
+        }
+      ],
+      "status": "in-use",
+      "removable": false,
+      "reasons": [
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        },
+        {
+          "code": "leased",
+          "message": "leased by agent:test until <time>"
+        }
+      ]
+    }
+  ],
+  "bytes": {
+    "removable": 0,
+    "kept": 0
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > inbox --text 1`] = `"acme/widgets 7: finding 1, finding 1 (src/f1.js:1), needs your call"`;
+
+exports[`each command > the review flow, from start to a disposed finding > inbox 1`] = `
+"[
+  {
+    "repo": "acme/widgets",
+    "key": "7",
+    "round": 1,
+    "finding": 1,
+    "code": "needs-judgment",
+    "ask": "finding 1, finding 1 (src/f1.js:1), needs your call"
+  }
+]"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review advance 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "verifying",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "verify",
+      "findings": [
+        {
+          "candidate": 1,
+          "title": "finding 1",
+          "file": "src/f1.js",
+          "line": 1,
+          "author": {
+            "slot": "correctness",
+            "model": "anthropic/opus",
+            "family": "anthropic"
+          },
+          "verifierMust": {
+            "notFamily": "anthropic"
+          }
+        },
+        {
+          "candidate": 2,
+          "title": "finding 2",
+          "file": "src/f2.js",
+          "line": 2,
+          "author": {
+            "slot": "correctness",
+            "model": "anthropic/opus",
+            "family": "anthropic"
+          },
+          "verifierMust": {
+            "notFamily": "anthropic"
+          }
+        }
+      ]
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review classify 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "verifying",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "report"
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review decide 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "verifying",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "decide",
+      "findings": [
+        {
+          "candidate": 1,
+          "title": "finding 1",
+          "file": "src/f1.js",
+          "line": 1,
+          "kinds": [
+            "finding-severity",
+            "finding-origin",
+            "finding-triage"
+          ],
+          "author": {
+            "slot": "correctness",
+            "model": "anthropic/opus",
+            "family": "anthropic"
+          },
+          "verifierMust": {
+            "notFamily": "anthropic"
+          }
+        }
+      ]
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review dispose 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "complete",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": null,
+    "action": null,
+    "human": [],
+    "report": {
+      "findings": [
+        {
+          "n": 1,
+          "section": "should-fix"
+        }
+      ],
+      "disputed": [],
+      "dropped": [],
+      "coverage": {
+        "complete": true,
+        "gaps": []
+      },
+      "at": "<time>"
+    }
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review link 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "complete",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "human",
+    "action": {
+      "do": "dispose",
+      "findings": [
+        1
+      ]
+    },
+    "human": [
+      {
+        "finding": 1,
+        "code": "needs-judgment",
+        "ask": "finding 1, finding 1 (src/f1.js:1), needs your call"
+      }
+    ],
+    "report": {
+      "findings": [
+        {
+          "n": 1,
+          "section": "should-fix"
+        }
+      ],
+      "disputed": [],
+      "dropped": [],
+      "coverage": {
+        "complete": true,
+        "gaps": []
+      },
+      "at": "<time>"
+    }
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review merge 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "verifying",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "verify",
+      "findings": [
+        {
+          "candidate": 1,
+          "title": "finding 1",
+          "file": "src/f1.js",
+          "line": 1,
+          "author": {
+            "slot": "correctness",
+            "model": "anthropic/opus",
+            "family": "anthropic"
+          },
+          "verifierMust": {
+            "notFamily": "anthropic"
+          }
+        }
+      ]
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review next --text 1`] = `
+"complete (round 1 at <id>, standard)
+next: nothing; the review is complete
+report: 1 reported (finding 1), 0 dropped, 0 disputed"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review next 1`] = `
+"{
+  "status": "complete",
+  "round": 1,
+  "head": "<sha>",
+  "depth": "standard",
+  "waitingOn": null,
+  "action": null,
+  "human": [],
+  "report": {
+    "findings": [
+      {
+        "n": 1,
+        "section": "should-fix"
+      }
+    ],
+    "disputed": [],
+    "dropped": [],
+    "coverage": {
+      "complete": true,
+      "gaps": []
+    },
+    "at": "<time>"
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review report 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "complete",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "human",
+    "action": {
+      "do": "dispose",
+      "findings": [
+        1
+      ]
+    },
+    "human": [
+      {
+        "finding": 1,
+        "code": "needs-judgment",
+        "ask": "finding 1, finding 1 (src/f1.js:1), needs your call"
+      }
+    ],
+    "report": {
+      "findings": [
+        {
+          "n": 1,
+          "section": "should-fix"
+        }
+      ],
+      "disputed": [],
+      "dropped": [],
+      "coverage": {
+        "complete": true,
+        "gaps": []
+      },
+      "at": "<time>"
+    }
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review run 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "reviewing",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "run",
+      "slots": [
+        {
+          "slot": "security",
+          "lens": "security",
+          "retry": false,
+          "lastError": null
+        }
+      ],
+      "requirements": {
+        "minReviewers": 1,
+        "minFamilies": 2,
+        "requiredLenses": [
+          "correctness"
+        ]
+      },
+      "familiesSoFar": [
+        "anthropic"
+      ]
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review start 1`] = `
+"{
+  "changed": true,
+  "next": {
+    "status": "reviewing",
+    "round": 1,
+    "head": "<sha>",
+    "depth": "standard",
+    "waitingOn": "agent",
+    "action": {
+      "do": "run",
+      "slots": [
+        {
+          "slot": "correctness",
+          "lens": "correctness",
+          "retry": false,
+          "lastError": null
+        },
+        {
+          "slot": "security",
+          "lens": "security",
+          "retry": false,
+          "lastError": null
+        }
+      ],
+      "requirements": {
+        "minReviewers": 1,
+        "minFamilies": 2,
+        "requiredLenses": [
+          "correctness"
+        ]
+      },
+      "familiesSoFar": []
+    },
+    "human": []
+  }
+}"
+`;
+
+exports[`each command > the review flow, from start to a disposed finding > review status 1`] = `
+"{
+  "legacy": [],
+  "round": 1,
+  "rounds": {
+    "1": {
+      "round": 1,
+      "status": "reported",
+      "startedAt": "<time>",
+      "startedBy": "agent:test",
+      "binding": {
+        "target": {
+          "ref": "main",
+          "commit": "<sha>"
+        },
+        "head": "<sha>",
+        "mergeBase": "<sha>",
+        "policyDigest": "sha256:<digest>",
+        "policySourceDigest": "sha256:<digest>"
+      },
+      "policy": {
+        "source": {
+          "kind": "repo",
+          "path": "agent-review.json",
+          "ref": "main",
+          "commit": "<sha>",
+          "digest": "sha256:<digest>"
+        },
+        "effectiveDigest": "sha256:<digest>",
+        "overrides": [],
+        "warnings": [],
+        "resolved": {
+          "version": 1,
+          "review": {
+            "defaultDepth": null,
+            "minDepth": "quick",
+            "deepPaths": [],
+            "requiredLenses": [
+              "correctness"
+            ],
+            "minReviewers": 1,
+            "maxRounds": 3
+          },
+          "independence": {
+            "minFamilies": 2,
+            "verifier": "family",
+            "secondVerifierForBlockers": false
+          },
+          "evidence": {
+            "finding": [
+              "file",
+              "line",
+              "precondition",
+              "scenario",
+              "evidence"
+            ],
+            "decision": [
+              "rationale"
+            ]
+          },
+          "thresholds": {
+            "report": 0.7,
+            "classify": 0.8
+          },
+          "escalation": {
+            "paths": [
+              "agent-review.json"
+            ],
+            "categories": [
+              "policy",
+              "security-sensitive"
+            ]
+          },
+          "actions": {
+            "post": false,
+            "merge": {
+              "enabled": false,
+              "disqualifying": [
+                "blocker",
+                "should-fix"
+              ],
+              "rules": []
+            }
+          }
+        }
+      },
+      "depth": {
+        "depth": "standard",
+        "chosen": "standard",
+        "source": "suggested from the diff",
+        "raisedBy": []
+      },
+      "pastCap": false,
+      "plan": {
+        "slots": [
+          {
+            "id": "correctness",
+            "lens": "correctness"
+          },
+          {
+            "id": "security",
+            "lens": "security"
+          }
+        ],
+        "requirements": {
+          "minReviewers": 1,
+          "minFamilies": 2,
+          "requiredLenses": [
+            "correctness"
+          ]
+        }
+      },
+      "runs": {
+        "correctness": {
+          "round": 1,
+          "slot": "correctness",
+          "lens": "correctness",
+          "status": "ok",
+          "model": "anthropic/opus",
+          "family": "anthropic",
+          "runner": {
+            "kind": "attested",
+            "name": "cli"
+          },
+          "inputsDigest": null,
+          "reason": null,
+          "findings": 2,
+          "findingsDigest": "sha256:<digest>",
+          "at": "<time>",
+          "actor": "agent:test"
+        },
+        "security": {
+          "round": 1,
+          "slot": "security",
+          "lens": "security",
+          "status": "ok",
+          "model": "openai/gpt-5.5",
+          "family": "openai",
+          "runner": {
+            "kind": "attested",
+            "name": "cli"
+          },
+          "inputsDigest": null,
+          "reason": null,
+          "findings": 0,
+          "findingsDigest": "sha256:<digest>",
+          "at": "<time>",
+          "actor": "agent:test"
+        }
+      },
+      "gaps": {},
+      "report": {
+        "findings": [
+          {
+            "n": 1,
+            "section": "should-fix"
+          }
+        ],
+        "disputed": [],
+        "dropped": [],
+        "coverage": {
+          "complete": true,
+          "gaps": []
+        },
+        "at": "<time>"
+      },
+      "invalidated": null,
+      "classification": {
+        "category": "feature",
+        "probability": 0.95,
+        "rationale": "a new endpoint",
+        "classifier": {
+          "model": "openai/gpt-5.5",
+          "family": "openai"
+        },
+        "actor": "agent:test",
+        "at": "<time>"
+      }
+    }
+  },
+  "findings": [
+    {
+      "class": null,
+      "instances": [],
+      "axiom": null,
+      "title": "finding 1",
+      "file": "src/f1.js",
+      "line": 1,
+      "precondition": "p",
+      "scenario": "s",
+      "evidence": "e",
+      "lens": "correctness",
+      "round": 1,
+      "candidate": 1,
+      "number": 1,
+      "author": {
+        "slot": "correctness",
+        "model": "anthropic/opus",
+        "family": "anthropic"
+      },
+      "decisions": {
+        "finding-verification": [
+          {
+            "label": "confirmed",
+            "probability": 0.9,
+            "rationale": "r",
+            "verifier": {
+              "model": "openai/gpt-5.5",
+              "family": "openai"
+            },
+            "actor": "agent:test",
+            "at": "<time>",
+            "seq": 8
+          }
+        ],
+        "finding-severity": [
+          {
+            "label": "should-fix",
+            "probability": 0.9,
+            "rationale": "r",
+            "verifier": {
+              "model": "openai/gpt-5.5",
+              "family": "openai"
+            },
+            "actor": "agent:test",
+            "at": "<time>",
+            "seq": 9
+          }
+        ],
+        "finding-origin": [
+          {
+            "label": "introduced",
+            "probability": 0.9,
+            "rationale": "r",
+            "verifier": {
+              "model": "openai/gpt-5.5",
+              "family": "openai"
+            },
+            "actor": "agent:test",
+            "at": "<time>",
+            "seq": 10
+          }
+        ],
+        "finding-triage": [
+          {
+            "label": "needs-judgment",
+            "probability": 0.9,
+            "rationale": "r",
+            "verifier": {
+              "model": "openai/gpt-5.5",
+              "family": "openai"
+            },
+            "actor": "agent:test",
+            "at": "<time>",
+            "seq": 11
+          }
+        ]
+      },
+      "disposition": {
+        "as": "accepted",
+        "note": "fix in a follow-up",
+        "actor": "human:steve",
+        "at": "<time>"
+      },
+      "thread": {
+        "id": "PRRT_1",
+        "url": "https://github.com/acme/widgets/pull/7#discussion_r1",
+        "actor": "agent:test",
+        "at": "<time>"
+      },
+      "duplicateOf": null
+    },
+    {
+      "class": null,
+      "instances": [],
+      "axiom": null,
+      "title": "finding 2",
+      "file": "src/f2.js",
+      "line": 2,
+      "precondition": "p",
+      "scenario": "s",
+      "evidence": "e",
+      "lens": "correctness",
+      "round": 1,
+      "candidate": 2,
+      "number": null,
+      "author": {
+        "slot": "correctness",
+        "model": "anthropic/opus",
+        "family": "anthropic"
+      },
+      "decisions": {},
+      "disposition": null,
+      "thread": null,
+      "duplicateOf": 1
+    }
+  ],
+  "escalations": []
+}"
+`;
+
+exports[`help and usage > --help prints every command on stdout and exits 0 1`] = `
+"Usage: agent-review <command> [options]
+
+Commands:
+  review start       Start a review round bound to the head, merge base and trusted policy, or confirm the current one.
+  review run         Record one reviewer slot's run: ok with findings, or failed or skipped with a reason.
+  review accept-gap  Let the panel go ahead without a slot that did not run. People only.
+  review advance     Move from reviewing to verifying, once the panel is complete.
+  review merge       Mark candidates as duplicates of a primary candidate, by candidate number.
+  review decide      Record a verification, severity, triage or origin decision on a candidate, by candidate number.
+  review report      Produce the report, once every finding has the decisions it needs.
+  review resolve     Approve or reject an escalation. People only.
+  review dispose     Record what became of a reported finding, by finding number. A needs-judgment finding is a person's call.
+  review link        Record the host's review thread that carries a finding, such as a pull request comment, by finding number.
+  review classify    Classify the change as a whole, such as deps-patch or feature. Evidence for the merge policy, never permission.
+  eligibility check  Decide whether the reviewed change may merge under the policy: eligible, blocked or escalate, with every reason. Never merges.
+  merge dry-run      Decide eligibility, recheck it from fresh facts, and show what a merge would do. Never merges.
+  review next        What the review needs next, and who it waits on.
+  review status      The full review state, with candidates and findings by number.
+  inbox              Everything waiting on a person, across reviews.
+  review workdir     The review's work directory for scratch files, created if missing, with a lease that keeps gc away. --lease <id> renews a lease; --release ends it.
+  workdirs           Every review's work directory: in use, protected, in review, paused, done or idle, and whether gc may remove it.
+  gc                 Remove the work directories that are done or idle. A dry run unless --apply. Never removes one in use or with git work, or any review history.
+  policy check       Validate a policy file, or show the trusted policy for a target ref.
+
+Common options: --repo owner/name --key <pr|branch> --actor human:<name>|agent:<runtime> --state <dir> --cwd <repo dir> --op-id <id>
+The actor can also come from AGENT_REVIEW_ACTOR. Every mutating command needs one.
+Output is JSON, or short text at a terminal. --json and --text choose explicitly."
+`;
