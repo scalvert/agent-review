@@ -6,9 +6,16 @@ A repository sets its review rules in `agent-review.json` at its root. The harne
 {
   "$schema": "https://raw.githubusercontent.com/scalvert/agent-review/main/schema/policy-v1.schema.json",
   "version": 1,
-  "review": { "minDepth": "standard", "deepPaths": ["src/auth/**", ".github/workflows/**"], "minReviewers": 2 },
+  "review": {
+    "minDepth": "standard",
+    "deepPaths": ["src/auth/**", ".github/workflows/**"],
+    "minReviewers": 2
+  },
   "independence": { "minFamilies": 2, "verifier": "family", "secondVerifierForBlockers": true },
-  "escalation": { "paths": ["agent-review.json", "package.json"], "categories": ["policy", "security-sensitive"] }
+  "escalation": {
+    "paths": ["agent-review.json", "package.json"],
+    "categories": ["policy", "security-sensitive"]
+  }
 }
 ```
 
@@ -27,13 +34,13 @@ Each review records the policy's source: the ref, the commit, the path, the SHA-
 
 These are all errors. None of them falls back to the defaults.
 
-| Problem | Error code |
-|---|---|
-| The file is not JSON | `policy/not-json` |
-| No `"version"` | `policy/no-version` |
-| A version this harness does not support, including `"1"` as a string | `policy/unsupported-version` |
-| An unknown setting, a wrong type or a value out of range | `policy/invalid`, with one entry per bad value |
-| An override that would weaken the policy | `policy/weakening`, with one entry per setting |
+| Problem                                                              | Error code                                     |
+| -------------------------------------------------------------------- | ---------------------------------------------- |
+| The file is not JSON                                                 | `policy/not-json`                              |
+| No `"version"`                                                       | `policy/no-version`                            |
+| A version this harness does not support, including `"1"` as a string | `policy/unsupported-version`                   |
+| An unknown setting, a wrong type or a value out of range             | `policy/invalid`, with one entry per bad value |
+| An override that would weaken the policy                             | `policy/weakening`, with one entry per setting |
 
 One exception keeps old repositories working. A file with no version that has only `review.depth` and `review.deepPaths`, the format from before the harness, is read as version 1, with a warning that says how to update it.
 
@@ -41,27 +48,27 @@ One exception keeps old repositories working. A file with no version that has on
 
 Every setting is optional, except `version`. The JSON Schema in `schema/policy-v1.schema.json` lists them for editors. `$schema` is allowed for editors and is not part of the resolved policy, so changing the URL does not change the policy's digest. The URL resolves once this repository is public.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `review.defaultDepth` | `null` | The depth when nobody chooses one: `quick`, `standard` or `deep`. A default, not a floor. |
-| `review.minDepth` | `quick` | The lowest depth any review may run at. |
-| `review.deepPaths` | `[]` | A changed path that matches one of these globs makes the review deep. |
-| `review.requiredLenses` | `["correctness"]` | Lenses every review runs. |
-| `review.minReviewers` | `1` | Reviewer runs the panel needs. |
-| `review.maxRounds` | `3` | Review rounds per change, counting imported v1 rounds once per head: a v1 retry at a head it had already reviewed is not a round, and a v1 round with no recorded head counts on its own. Later rounds mostly find older problems, not new ones. Only a person can start a round on new code past this, with `--past-cap`. A restart at the same head, because the target's policy or the merge base moved, is not held by the cap. |
-| `independence.minFamilies` | `2` | Distinct model families across the panel. |
-| `independence.verifier` | `family` | A verifier must differ from the finding's author by `model` or by `family`. |
-| `independence.secondVerifierForBlockers` | `false` | Whether each blocker needs a second, independent verifier. |
-| `evidence.finding` | all five | The finding fields that must be present: `file`, `line`, `precondition`, `scenario` and `evidence`. |
-| `evidence.decision` | `["rationale"]` | The fields every decision must have. |
-| `thresholds.report` | `0.7` | Report a finding at or above this verification probability. |
-| `thresholds.classify` | `0.8` | Below this classification probability, a person decides. |
-| `escalation.paths` | `["agent-review.json"]` | A change to any of these globs goes to a person. |
-| `escalation.categories` | `["policy", "security-sensitive"]` | A change classified as any of these goes to a person. |
-| `actions.post` | `false` | Whether the harness may post comments or reviews. |
-| `actions.merge.enabled` | `false` | Lets the harness decide merge eligibility. It needs at least one rule. Nothing merges: the harness ships only a dry-run executor. |
-| `actions.merge.disqualifying` | `["blocker", "should-fix"]` | Severities of reported findings that block a merge until they are disposed of as `wrong`, `intended` or `not-worth-it`. |
-| `actions.merge.rules` | `[]` | When a change may merge automatically. See [eligibility](eligibility.md). |
+| Setting                                  | Default                            | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `review.defaultDepth`                    | `null`                             | The depth when nobody chooses one: `quick`, `standard` or `deep`. A default, not a floor.                                                                                                                                                                                                                                                                                                                                           |
+| `review.minDepth`                        | `quick`                            | The lowest depth any review may run at.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `review.deepPaths`                       | `[]`                               | A changed path that matches one of these globs makes the review deep.                                                                                                                                                                                                                                                                                                                                                               |
+| `review.requiredLenses`                  | `["correctness"]`                  | Lenses every review runs.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `review.minReviewers`                    | `1`                                | Reviewer runs the panel needs.                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `review.maxRounds`                       | `3`                                | Review rounds per change, counting imported v1 rounds once per head: a v1 retry at a head it had already reviewed is not a round, and a v1 round with no recorded head counts on its own. Later rounds mostly find older problems, not new ones. Only a person can start a round on new code past this, with `--past-cap`. A restart at the same head, because the target's policy or the merge base moved, is not held by the cap. |
+| `independence.minFamilies`               | `2`                                | Distinct model families across the panel.                                                                                                                                                                                                                                                                                                                                                                                           |
+| `independence.verifier`                  | `family`                           | A verifier must differ from the finding's author by `model` or by `family`.                                                                                                                                                                                                                                                                                                                                                         |
+| `independence.secondVerifierForBlockers` | `false`                            | Whether each blocker needs a second, independent verifier.                                                                                                                                                                                                                                                                                                                                                                          |
+| `evidence.finding`                       | all five                           | The finding fields that must be present: `file`, `line`, `precondition`, `scenario` and `evidence`.                                                                                                                                                                                                                                                                                                                                 |
+| `evidence.decision`                      | `["rationale"]`                    | The fields every decision must have.                                                                                                                                                                                                                                                                                                                                                                                                |
+| `thresholds.report`                      | `0.7`                              | Report a finding at or above this verification probability.                                                                                                                                                                                                                                                                                                                                                                         |
+| `thresholds.classify`                    | `0.8`                              | Below this classification probability, a person decides.                                                                                                                                                                                                                                                                                                                                                                            |
+| `escalation.paths`                       | `["agent-review.json"]`            | A change to any of these globs goes to a person.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `escalation.categories`                  | `["policy", "security-sensitive"]` | A change classified as any of these goes to a person.                                                                                                                                                                                                                                                                                                                                                                               |
+| `actions.post`                           | `false`                            | Whether the harness may post comments or reviews.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `actions.merge.enabled`                  | `false`                            | Lets the harness decide merge eligibility. It needs at least one rule. Nothing merges: the harness ships only a dry-run executor.                                                                                                                                                                                                                                                                                                   |
+| `actions.merge.disqualifying`            | `["blocker", "should-fix"]`        | Severities of reported findings that block a merge until they are disposed of as `wrong`, `intended` or `not-worth-it`.                                                                                                                                                                                                                                                                                                             |
+| `actions.merge.rules`                    | `[]`                               | When a change may merge automatically. See [eligibility](eligibility.md).                                                                                                                                                                                                                                                                                                                                                           |
 
 In the file, a list replaces the default list. Model probabilities are not calibrated, so the thresholds are policy settings, not measurements of safety.
 
@@ -75,15 +82,15 @@ The first choice that is set wins: the `--depth` flag, `review.defaultDepth`, th
 
 A run can tighten the policy, for example with command-line flags. It can never loosen it.
 
-| Kind of setting | An override may |
-|---|---|
-| Lists: `deepPaths`, `requiredLenses`, `evidence.*`, `escalation.*` | Add entries |
-| Floors and counts: `minDepth`, `minReviewers`, `minFamilies`, `verifier`, `secondVerifierForBlockers`, `thresholds.classify` | Raise them |
-| `thresholds.report` | Lower it, so that more findings are reported |
-| `review.maxRounds` | Lower it. Going past it is a person's call, not a setting. |
-| `actions.post`, `actions.merge.enabled` | Turn them off |
-| `actions.merge.disqualifying` | Add severities |
-| `actions.merge.rules` | Nothing. Rules come only from the trusted policy. |
-| `defaultDepth` | Set it to any depth |
+| Kind of setting                                                                                                              | An override may                                            |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Lists: `deepPaths`, `requiredLenses`, `evidence.*`, `escalation.*`                                                           | Add entries                                                |
+| Floors and counts: `minDepth`, `minReviewers`, `minFamilies`, `verifier`, `secondVerifierForBlockers`, `thresholds.classify` | Raise them                                                 |
+| `thresholds.report`                                                                                                          | Lower it, so that more findings are reported               |
+| `review.maxRounds`                                                                                                           | Lower it. Going past it is a person's call, not a setting. |
+| `actions.post`, `actions.merge.enabled`                                                                                      | Turn them off                                              |
+| `actions.merge.disqualifying`                                                                                                | Add severities                                             |
+| `actions.merge.rules`                                                                                                        | Nothing. Rules come only from the trusted policy.          |
+| `defaultDepth`                                                                                                               | Set it to any depth                                        |
 
 If any override would weaken the policy, the whole set is refused, and the error names each setting.

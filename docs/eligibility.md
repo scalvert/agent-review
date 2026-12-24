@@ -12,27 +12,27 @@ The function never acts. Nothing in this repository performs a merge.
 
 A change is `blocked` if any of these holds:
 
-| Code | Holds when |
-|---|---|
-| `no-review`, `review-invalidated`, `review-incomplete` | No reviewed round exists for this change, or the round is not reported |
-| `head-changed`, `merge-base-changed`, `policy-changed` | The round covers different commits, or a different trusted policy, than what would merge now |
-| `merge-disabled` | `actions.merge.enabled` is not `true` |
-| `coverage-gaps` | The panel ran with an accepted gap |
-| `escalation-rejected` | A person rejected an escalation |
-| `disqualifying-finding` | A reported finding at a `disqualifying` severity is not disposed of as `wrong`, `intended` or `not-worth-it`. `accepted` means real and still present, so it blocks. |
-| `required-checks-unknown`, `check-missing`, `check-not-green`, `check-failed` | A required check has not passed on the exact head, or any check on the head failed |
-| `branch-protection-unknown`, `branch-protection` | Branch protection could not be read, or is not satisfied |
-| `target-not-fetched` | The local target ref, where the policy and merge base were read, is not at the tip the host reports |
-| `no-rule-matches` | No merge rule matches. The reason lists why each rule missed. |
+| Code                                                                          | Holds when                                                                                                                                                           |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no-review`, `review-invalidated`, `review-incomplete`                        | No reviewed round exists for this change, or the round is not reported                                                                                               |
+| `head-changed`, `merge-base-changed`, `policy-changed`                        | The round covers different commits, or a different trusted policy, than what would merge now                                                                         |
+| `merge-disabled`                                                              | `actions.merge.enabled` is not `true`                                                                                                                                |
+| `coverage-gaps`                                                               | The panel ran with an accepted gap                                                                                                                                   |
+| `escalation-rejected`                                                         | A person rejected an escalation                                                                                                                                      |
+| `disqualifying-finding`                                                       | A reported finding at a `disqualifying` severity is not disposed of as `wrong`, `intended` or `not-worth-it`. `accepted` means real and still present, so it blocks. |
+| `required-checks-unknown`, `check-missing`, `check-not-green`, `check-failed` | A required check has not passed on the exact head, or any check on the head failed                                                                                   |
+| `branch-protection-unknown`, `branch-protection`                              | Branch protection could not be read, or is not satisfied                                                                                                             |
+| `target-not-fetched`                                                          | The local target ref, where the policy and merge base were read, is not at the tip the host reports                                                                  |
+| `no-rule-matches`                                                             | No merge rule matches. The reason lists why each rule missed.                                                                                                        |
 
 A change goes to a person (`escalate`) if any of these holds:
 
-| Code | Holds when |
-|---|---|
-| `escalation-open` | An escalation is open, for example a policy change or an escalation path |
-| `needs-judgment` | A reported finding is triaged `needs-judgment` and has no disposition |
+| Code                                       | Holds when                                                                                                                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `escalation-open`                          | An escalation is open, for example a policy change or an escalation path                                                                                            |
+| `needs-judgment`                           | A reported finding is triaged `needs-judgment` and has no disposition                                                                                               |
 | `unclassified`, `uncertain-classification` | The change has no category, or its probability is below `thresholds.classify`. Without a category, no rule is checked, so the outcome escalates rather than blocks. |
-| `escalation-category` | The category is in `escalation.categories` |
+| `escalation-category`                      | The category is in `escalation.categories`                                                                                                                          |
 
 A classification is evidence for the policy, not permission. A model saying `deps-patch` does not make a change a patch update. The rule checks the dependency changes itself.
 
@@ -71,11 +71,11 @@ A rule matches only if every condition holds:
 
 The facts come from adapters, observed at decision time:
 
-| Fact | Source |
-|---|---|
-| `head`, `author`, `commits`, `changedPaths`, `checks`, `approvals`, `branchProtection`, `target` | `githubFacts()` in `src/adapters/github.mjs`. It only reads, through `gh api`. |
-| `mergeBase`, `policyDigest` | `localFacts()`: the merge base of the target's tip and the head, and the trusted policy's digest with the round's own overrides |
-| `dependencyChanges` | `npmDependencyChanges()` in `src/adapters/npm.mjs`, from the lockfile diff |
+| Fact                                                                                             | Source                                                                                                                          |
+| ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `head`, `author`, `commits`, `changedPaths`, `checks`, `approvals`, `branchProtection`, `target` | `githubFacts()` in `src/adapters/github.mjs`. It only reads, through `gh api`.                                                  |
+| `mergeBase`, `policyDigest`                                                                      | `localFacts()`: the merge base of the target's tip and the head, and the trusted policy's digest with the round's own overrides |
+| `dependencyChanges`                                                                              | `npmDependencyChanges()` in `src/adapters/npm.mjs`, from the lockfile diff                                                      |
 
 Required checks include both check runs and commit statuses. An approval counts only if it is the reviewer's latest review, is for the current head, and the reviewer has write, maintain or admin permission. An approval whose permission cannot be read does not count.
 

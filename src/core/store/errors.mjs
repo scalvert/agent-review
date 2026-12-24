@@ -3,14 +3,14 @@
 export class StoreError extends Error {
   constructor(code, message, details = {}) {
     super(message);
-    this.name = "StoreError";
+    this.name = 'StoreError';
     this.code = code;
     this.details = details;
   }
 }
 
-export const BUSY = "store/busy";
-export const CONFLICT = "store/conflict";
-export const OP_ID_REUSED = "store/op-id-reused";
-export const CORRUPT = "store/corrupt";
-export const INVALID = "store/invalid";
+export const BUSY = 'store/busy';
+export const CONFLICT = 'store/conflict';
+export const OP_ID_REUSED = 'store/op-id-reused';
+export const CORRUPT = 'store/corrupt';
+export const INVALID = 'store/invalid';

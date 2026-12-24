@@ -30,11 +30,25 @@
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
     "review-pr": "tsx .sandcastle/review.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test:all": "npm run lint && npm run typecheck && npm run build --if-present && npm test && npm run test:package --if-present"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.20.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.8",
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-jsdoc": "^64.5.4",
+    "eslint-plugin-unicorn": "^73.0.0",
+    "globals": "^17.15.1",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
