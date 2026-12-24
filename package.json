@@ -26,7 +26,8 @@
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "sandcastle": "tsx .sandcastle/main.ts"
+    "sandcastle": "tsx .sandcastle/main.ts",
+    "factory": "tsx .sandcastle/factory.ts"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.20.0",

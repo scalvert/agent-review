@@ -9,6 +9,7 @@
 ## Rules
 
 - Make each change in its own worktree and open pull requests as drafts.
+- A Sandcastle run (`npm run sandcastle -- <issue>`) opens its draft pull request itself, from the host, once the agent signals completion with at least one commit. The agent in the sandbox never pushes or opens the pull request. A person reviews and merges it.
 - Every command that changes state checks its preconditions and fails with a reason. Do not rely on callers to follow instructions.
 - Never lose or rewrite review history. Migrations copy; they do not move or edit old files.
 - Keep the core free of runtime dependencies unless a pull request explains why one is needed.
