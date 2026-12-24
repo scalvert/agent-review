@@ -4,8 +4,8 @@
 
 - `src/core/` is the harness: policy, workflow, store and decisions. It imports nothing from `src/adapters/` and knows nothing about specific models, agent runtimes or repository hosts. A test enforces this.
 - `src/adapters/` holds git, GitHub, runner and classifier adapters. They depend on the core, never the other way.
-- `src/cli/` is the `agent-review` command, built on commander. `src/index.mjs` is the library entry point.
-- `test/` holds the Vitest tests. `test/boundaries.test.mjs` checks the core's imports, and `test/cli-bin.test.ts` runs the built binary with bintastic.
+- `src/cli/` is the `agent-review` command, built on commander. `src/index.ts` is the library entry point.
+- `test/` holds the Vitest tests. `test/boundaries.test.ts` checks the core's imports, and `test/cli-bin.test.ts` runs the built binary with bintastic.
 - `test/` uses only temporary state directories. Never read or write a real review state directory in a test.
 - `dist/` is the tsup build output. It is generated; do not edit or commit it.
 - `schema/` holds the policy JSON schema, `docs/` the reference docs, `examples/` sample policies, and `scripts/smoke-test-package.mjs` the packed-package smoke test.

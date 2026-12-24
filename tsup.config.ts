@@ -4,11 +4,11 @@ export default defineConfig([
   {
     // The library: one file per `exports` subpath, with type declarations.
     entry: {
-      index: 'src/index.mjs',
-      'adapters/git': 'src/adapters/git.mjs',
-      'adapters/github': 'src/adapters/github.mjs',
-      'adapters/npm': 'src/adapters/npm.mjs',
-      'cli/run': 'src/cli/run.mjs',
+      index: 'src/index.ts',
+      'adapters/git': 'src/adapters/git.ts',
+      'adapters/github': 'src/adapters/github.ts',
+      'adapters/npm': 'src/adapters/npm.ts',
+      'cli/run': 'src/cli/run.ts',
     },
     format: ['esm'],
     target: 'node22',
@@ -22,7 +22,7 @@ export default defineConfig([
   },
   {
     // The bin.
-    entry: { 'cli/main': 'src/cli/main.mjs' },
+    entry: { 'cli/main': 'src/cli/main.ts' },
     format: ['esm'],
     target: 'node22',
     platform: 'node',

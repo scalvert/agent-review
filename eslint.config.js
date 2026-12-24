@@ -28,11 +28,6 @@ export default [
       // for "no value". Changing those shapes needs the owner's approval
       // (AGENTS.md, "Ask first"), so null stays.
       'unicorn/no-null': 'off',
-      // The sources are JavaScript without full types, so some JSDoc types
-      // are still `any` (tsconfig turns noImplicitAny off for the same
-      // reason). The move to TypeScript replaces them; turn this back on
-      // there.
-      'jsdoc/reject-any-type': 'off',
     },
   },
   {
@@ -42,6 +37,7 @@ export default [
     rules: {
       'jsdoc/require-param-type': 'off',
       'jsdoc/require-returns-type': 'off',
+      'jsdoc/no-types': 'error',
     },
   },
   prettier,

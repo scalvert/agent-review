@@ -7,8 +7,8 @@ import {
   makeCodexReadOnly,
   readOnlyClaudeCode,
   readOnlyCodex,
-} from '../scripts/review/agents.js';
-import { MODEL, defaultFamily } from '../src/core/workflow/kinds.mjs';
+} from '../scripts/review/agents.ts';
+import { MODEL, defaultFamily } from '../src/core/workflow/kinds.ts';
 
 // No test here runs an agent or calls a model: they build print commands and
 // read the agents' definitions.

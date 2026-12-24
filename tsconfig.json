@@ -6,11 +6,6 @@
     "moduleResolution": "NodeNext",
     "types": ["node"],
     "strict": true,
-    // The sources are still JavaScript with no type annotations, so every
-    // parameter is an implicit any and every catch binding is unknown. The
-    // move to TypeScript (#17) adds the types; turn both back on there.
-    "noImplicitAny": false,
-    "useUnknownInCatchVariables": false,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
@@ -23,8 +18,12 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
-    "allowJs": true,
-    "checkJs": true
+    // Imports name the .ts file itself, so Node can run a file by stripping
+    // its types (the test fixtures do). Only erasable syntax and explicit type
+    // imports keep that possible; tsup builds the published JavaScript.
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true
   },
   "include": ["src/**/*", "test/**/*", "scripts/**/*", "vitest.config.ts", "tsup.config.ts"]
 }
