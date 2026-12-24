@@ -12,7 +12,7 @@ test("the reported version is the package's version", () => {
 
 test("every exported entry point loads", async () => {
   for (const [name, path] of Object.entries(pkg.exports)) {
-    const mod = await import(new URL(`../${path}`, import.meta.url));
+    const mod = await import(new URL(`../${path}`, import.meta.url).href);
     assert.ok(Object.keys(mod).length > 0, name);
   }
   const cli = await import("agent-review/cli");

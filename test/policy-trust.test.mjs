@@ -39,8 +39,8 @@ test("a change that weakens the policy is reviewed under the target branch's pol
   assert.equal(t.trusted.source.kind, "repo");
   assert.equal(t.trusted.source.ref, "main");
   assert.equal(t.trusted.source.commit, r.git("rev-parse", "main"));
-  assert.equal(t.proposed.valid, true);
-  assert.equal(t.proposed.deleted, false);
+  assert.equal(t.proposed?.valid, true);
+  assert.equal(t.proposed?.deleted, false);
   assert.deepEqual(t.escalations.map((e) => e.code), [POLICY_CHANGE]);
 });
 
@@ -53,8 +53,8 @@ test("deleting the policy file does not remove it from the review", () => {
   const head = r.commit("delete the policy");
   const t = trustedPolicy({ git: r.adapter, targetRef: "main", head });
   assert.equal(t.trusted.policy.review.minDepth, "deep");
-  assert.equal(t.proposed.deleted, true);
-  assert.match(t.escalations[0].message, /deletes agent-review\.json/);
+  assert.equal(t.proposed?.deleted, true);
+  assert.match(String(t.escalations[0]?.message), /deletes agent-review\.json/);
 });
 
 test("a policy tightened on the target after the change branched still applies", () => {
@@ -69,7 +69,7 @@ test("a policy tightened on the target after the change branched still applies",
   r.commit("tighten policy");
   const t = trustedPolicy({ git: r.adapter, targetRef: "main", head });
   assert.equal(t.trusted.policy.review.minReviewers, 3, "the tip's policy, not the merge base's");
-  assert.equal(t.proposed.digest, sha256(policy({ version: 1 })), "the head still has the old, looser file");
+  assert.equal(t.proposed?.digest, sha256(policy({ version: 1 })), "the head still has the old, looser file");
   assert.equal(t.escalations.length, 1, "the head's copy differs from the tip's, so a person looks");
 });
 
@@ -91,10 +91,10 @@ test("an invalid policy on the target branch is an error, not a fallback to defa
   const r = repo();
   r.write("agent-review.json", "{ not json");
   const head = r.commit("broken policy");
-  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head }), (e) => e.code === NOT_JSON && /at [0-9a-f]{12}/.test(e.message));
+  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head }), (/** @type {any} */ e) => e.code === NOT_JSON && /at [0-9a-f]{12}/.test(e.message));
   r.write("agent-review.json", policy({ version: 1, review: { minReviewers: "two" } }));
   const head2 = r.commit("invalid policy");
-  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head: head2 }), (e) => e.code === POLICY_INVALID);
+  assert.throws(() => trustedPolicy({ git: r.adapter, targetRef: "main", head: head2 }), (/** @type {any} */ e) => e.code === POLICY_INVALID);
 });
 
 test("an invalid policy proposed by the change is reported, and the trusted one still applies", () => {
@@ -105,8 +105,8 @@ test("an invalid policy proposed by the change is reported, and the trusted one 
   r.write("agent-review.json", policy({ version: 9 }));
   const head = r.commit("bad policy");
   const t = trustedPolicy({ git: r.adapter, targetRef: "main", head });
-  assert.equal(t.proposed.valid, false);
-  assert.match(t.proposed.errors[0].message, /version 9 is not supported/);
+  assert.equal(t.proposed?.valid, false);
+  assert.match(t.proposed?.errors[0].message, /version 9 is not supported/);
   assert.equal(t.trusted.version, 1);
 });
 

@@ -18,6 +18,7 @@ export const dryRunExecutor = Object.freeze({
   merge: ({ repo, number, sha }) => ({ merged: false, dryRun: true, wouldMerge: { repo, number, sha } }),
 });
 
+/** @type {[string, (provenance: any) => unknown][]} */
 const KEYS = [
   ["head", (p) => p.observed.head],
   ["merge base", (p) => p.observed.mergeBase],
@@ -28,6 +29,10 @@ const KEYS = [
   ["facts source", (p) => p.factsSource],
 ];
 
+/**
+ * The executor is the caller's; prepareMerge checks it is a dry run.
+ * @param {{ eligibility: any, recheck: () => any, executor?: { name: string, dryRun?: boolean, merge: (target: { repo: any, number: any, sha: any }) => any } | undefined, repo?: any, number?: any }} args
+ */
 export function prepareMerge({ eligibility, recheck, executor = dryRunExecutor, repo, number }) {
   const why = (code, message, extra = {}) => ({ code, message, ...extra });
   if (eligibility.outcome !== ELIGIBLE) {

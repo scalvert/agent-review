@@ -24,6 +24,10 @@ import { FORBIDDEN, INVALID, REFUSED, STALE, WorkflowError } from "./errors.mjs"
 import { numberReport } from "./numbers.mjs";
 import { REDUCER_VERSION, initialState, reduce } from "./reducer.mjs";
 
+// Every operation takes its inputs from a caller, a person or an agent, and
+// checks them itself, so their types here are loose. opId is optional.
+/** @typedef {{ actor?: any, opId?: any }} Caller */
+
 const MAX_ATTEMPTS = 8;
 // Dispositions that say a finding is not a problem.
 const CLEARING = ["wrong", "intended", "not-worth-it"];
@@ -100,10 +104,19 @@ function checkHead(r, head) {
   }
 }
 
+/**
+ * @param {string} root
+ * @param {{ repo?: any, key?: any }} ref
+ * @param {{ familyOf?: ((model: string) => string) | undefined }} [options]
+ */
 export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
   const log = openLog(root, ref, { reducer: reduce, initial: initialState(), reducerVersion: REDUCER_VERSION });
 
   // Read, decide, append if nothing moved; otherwise read and decide again.
+  /**
+   * @param {(state: any) => any[]} decideEvents
+   * @param {{ opId?: any }} [options]
+   */
   function mutate(decideEvents, { opId } = {}) {
     for (let attempt = 1; ; attempt++) {
       const { seq, state, events: logged } = log.read();
@@ -129,6 +142,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
 
   // Bind a round to the exact revisions and policy, or confirm the bound
   // one. Idempotent: the same inputs return the existing round.
+  /** @param {Caller & { git: any, targetRef?: any, head: any, lenses?: any, depth?: any, overrides?: any, userDepth?: any, suggestedDepth?: any, pastCap?: any }} args */
   function start({ git, targetRef, head, lenses = [], depth: depthFlag = null, overrides = null, userDepth = null, suggestedDepth = "standard", pastCap = false, actor, opId }) {
     checkActor(actor);
     const tp = trustedPolicy({ git, targetRef, head });
@@ -200,6 +214,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
+  /** @param {Caller & { slot: any, status: any, model?: any, family?: any, runner?: any, inputsDigest?: any, findings?: any, reason?: any, head: any }} args */
   function recordRun({ slot, status, model = null, family = null, runner = { kind: "attested", name: "unknown" }, inputsDigest = null, findings = [], reason: why = null, head, actor, opId }) {
     checkActor(actor);
     if (!RUN_STATUSES.includes(status)) invalid(`status must be one of ${RUN_STATUSES.join(", ")}, got ${JSON.stringify(status)}`);
@@ -228,7 +243,10 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       const required = r.policy.resolved.evidence.finding;
       const problems = [];
       findings.forEach((f, i) => {
-        if (!f || typeof f !== "object") return problems.push(reason("finding-shape", `finding ${i + 1} must be an object`));
+        if (!f || typeof f !== "object") {
+          problems.push(reason("finding-shape", `finding ${i + 1} must be an object`));
+          return;
+        }
         if (typeof f.title !== "string" || !f.title.trim()) problems.push(reason("finding-field", `finding ${i + 1}: title is required`, { index: i, field: "title" }));
         for (const k of required) {
           const v = f[k];
@@ -247,6 +265,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       });
       if (problems.length) refuse("findings are missing required evidence", problems);
 
+      /** @type {any[]} */
       const events = [{ type: "run.recorded", actor, data: record }];
       let n = state.findings.length;
       let candidate = candidatesIn(state, r).length;
@@ -269,6 +288,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
+  /** @param {Caller & { slot: any, reason: any }} args */
   function acceptGap({ slot, reason: why, actor, opId }) {
     checkActor(actor, { human: true });
     if (typeof why !== "string" || !why.trim()) invalid("accepting a gap needs a reason");
@@ -300,6 +320,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     return out;
   }
 
+  /** @param {Caller} args */
   function advance({ actor, opId }) {
     checkActor(actor);
     return mutate((state) => {
@@ -310,6 +331,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
+  /** @param {Caller & { candidate: any, kind: any, label: any, probability: any, rationale?: any, verifier: any, head: any }} args */
   function decide({ candidate, kind, label, probability, rationale = null, verifier, head, actor, opId }) {
     checkActor(actor);
     checkNumber(candidate, "candidate");
@@ -361,6 +383,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
   }
 
   // Mark candidates as duplicates of a primary candidate, by candidate number.
+  /** @param {Caller & { into: any, duplicates: any }} args */
   function merge({ into, duplicates, actor, opId }) {
     checkActor(actor);
     checkNumber(into, "into");
@@ -432,6 +455,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     return { missing, reported, dropped, escalate };
   }
 
+  /** @param {Caller} args */
   function report({ actor, opId }) {
     checkActor(actor);
     return mutate((state) => {
@@ -445,6 +469,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
       const numberOf = (id) => numbers.find((x) => x.finding === id).n;
       let n = state.escalations.length;
       const open = new Set(state.escalations.filter((x) => x.round === r.round && x.finding).map((x) => x.finding));
+      /** @type {any[]} */
       const events = p.escalate.filter((x) => !open.has(x.finding)).map((x) => {
         const f = state.findings.find((y) => y.id === x.finding);
         const message = `verifiers disagree on finding ${numberOf(x.finding)}, ${f.title} (${x.verdicts}); a person decides whether it is real`;
@@ -460,6 +485,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
     }, { opId });
   }
 
+  /** @param {Caller & { id: any, decision: any, reason: any }} args */
   function resolveEscalation({ id, decision, reason: why, actor, opId }) {
     checkActor(actor, { human: true });
     if (!["approve", "reject"].includes(decision)) invalid(`decision must be approve or reject, got ${JSON.stringify(decision)}`);
@@ -482,6 +508,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
   // one: a follow-up round is often where an older finding turns out fixed.
   // A finding triaged needs-judgment is a person's call, so only a person can
   // dispose of it.
+  /** @param {Caller & { finding: any, as: any, note?: any }} args */
   function dispose({ finding: number, as, note = null, actor, opId }) {
     checkActor(actor);
     checkNumber(number, "finding");
@@ -512,6 +539,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
 
   // Classify the change as a whole, such as deps-patch or feature. A
   // classification is evidence for the merge policy, never permission.
+  /** @param {Caller & { category: any, probability: any, rationale?: any, classifier: any, head: any }} args */
   function classify({ category, probability, rationale = null, classifier, head, actor, opId }) {
     checkActor(actor);
     if (!CATEGORIES.includes(category)) invalid(`category must be one of ${CATEGORIES.join(", ")}, got ${JSON.stringify(category)}`);
@@ -535,6 +563,7 @@ export function openReview(root, ref, { familyOf = defaultFamily } = {}) {
 
   // Record the host's review thread that carries a finding, such as a GitHub
   // pull request comment, so replies in that thread can be traced back to it.
+  /** @param {Caller & { finding: any, thread: any, url?: any }} args */
   function link({ finding: number, thread, url = null, actor, opId }) {
     checkActor(actor);
     checkNumber(number, "finding");

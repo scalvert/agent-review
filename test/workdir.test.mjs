@@ -17,13 +17,18 @@ const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const AGENT = "agent:test";
 const root = () => mkdtempSync(join(tmpdir(), "gc-"));
-const code = (c) => (e) => e.code === c;
+const code = (c) => (/** @type {any} */ e) => e.code === c;
 const later = (days) => Date.now() + days * DAY;
 const REPO = gitRepo({ version: 1 });
 
 // A started review (reviewing), or one reported with no findings (complete),
 // with a work directory holding one file. The lease from workdir() runs out
 // after 4 hours, so a plan a day later sees none.
+/**
+ * @param {string} state
+ * @param {string} key
+ * @param {{ repo?: string, file?: string | null, reported?: boolean }} [options]
+ */
 function review(state, key, { repo = "acme/widgets", file = "scratch.txt", reported = false } = {}) {
   const ref = { repo, key };
   const r = openReview(state, ref);
@@ -79,7 +84,7 @@ test("workdir: needs a review and an actor, lives under it, and hands out a leas
   }
   assert.throws(() => releaseWorkdir(state, ref, { lease: lease.id }), code(INVALID));
   assert.throws(() => releaseWorkdir(state, ref, { lease: lease.id, actor: "agent:other" }), code(INVALID), "only its holder releases a lease");
-  assert.equal(readLeases(state, ref).find((l) => l.id === lease.id).live, true, "a refused release leaves the lease");
+  assert.equal(readLeases(state, ref).find((l) => l.id === lease.id)?.live, true, "a refused release leaves the lease");
 
   assert.deepEqual(releaseWorkdir(state, ref, { lease: lease.id, actor: AGENT }), { released: true, lease: lease.id });
   assert.deepEqual(releaseWorkdir(state, ref, { lease: lease.id, actor: AGENT }), { released: false, lease: lease.id }, "a retry is safe");
@@ -92,9 +97,9 @@ test("status: a live lease is in use, whatever else is true", () => {
   const host = () => ({ state: "merged", reason: null });
   const [item] = planGc(state, { idleDays: 0, now: later(2), hostState: host }).items;
   assert.deepEqual(status(item), ["in-use", false, "leased"]);
-  assert.match(item.reasons[0].message, /leased by agent:long-eval until /);
-  assert.equal(item.leases.filter((l) => l.live).length, 1);
-  assert.equal(item.leases.filter((l) => !l.live)[0].why, "expired");
+  assert.match(String(item?.reasons[0]?.message), /leased by agent:long-eval until /);
+  assert.equal(item?.leases.filter((l) => l.live).length, 1);
+  assert.equal(item?.leases.filter((l) => !l.live)[0]?.why, "expired");
 });
 
 test("status: a lease whose process has exited no longer counts", async () => {
@@ -104,10 +109,10 @@ test("status: a lease whose process has exited no longer counts", async () => {
   await new Promise((r) => child.on("exit", r));
   workdir(state, ref, { actor: AGENT, leaseMs: 7 * DAY, pid: child.pid });
   const exited = readLeases(state, ref, { now: later(1) }).find((l) => l.pid === child.pid);
-  assert.deepEqual([exited.live, exited.why], [false, `process ${child.pid} has exited`]);
+  assert.deepEqual([exited?.live, exited?.why], [false, `process ${child.pid} has exited`]);
 
   workdir(state, ref, { actor: AGENT, leaseMs: 7 * DAY, pid: process.pid });
-  assert.equal(planGc(state, { idleDays: 0, now: later(1) }).items[0].status, "in-use", "a live process keeps it");
+  assert.equal(planGc(state, { idleDays: 0, now: later(1) }).items[0]?.status, "in-use", "a live process keeps it");
 });
 
 test("status: renewing a lease without a pid keeps the process it was bound to", async () => {
@@ -119,7 +124,7 @@ test("status: renewing a lease without a pid keeps the process it was bound to",
     const { lease } = workdir(state, ref, { actor: AGENT, leaseMs: 7 * DAY, pid: child.pid });
     const renewed = workdir(state, ref, { actor: AGENT, lease: lease.id, leaseMs: 7 * DAY });
     assert.equal(renewed.lease.pid, child.pid);
-    assert.equal(readLeases(state, ref).find((l) => l.id === lease.id).live, true);
+    assert.equal(readLeases(state, ref).find((l) => l.id === lease.id)?.live, true);
     const other = workdir(state, ref, { actor: AGENT, lease: lease.id, leaseMs: 7 * DAY, pid: process.pid });
     assert.equal(other.lease.pid, process.pid, "a pid given on renewal replaces it");
     workdir(state, ref, { actor: AGENT, lease: lease.id, leaseMs: 7 * DAY, pid: child.pid });
@@ -128,7 +133,7 @@ test("status: renewing a lease without a pid keeps the process it was bound to",
   }
   await exit;
   const [l] = readLeases(state, ref).filter((x) => x.pid === child.pid);
-  assert.deepEqual([l.live, l.why], [false, `process ${child.pid} has exited`]);
+  assert.deepEqual([l?.live, l?.why], [false, `process ${child.pid} has exited`]);
 });
 
 test("status: in review, paused, done and idle, from the workflow and the host", () => {
@@ -310,7 +315,7 @@ test("a work directory that is a link is never walked or removed", () => {
   execFileSync("rm", ["-r", paths.work]);
   symlinkSync(outside, paths.work);
   const plan = planGc(state, { idleDays: 0, now: later(1) });
-  assert.deepEqual([...status(plan.items[0]), plan.items[0].bytes], ["protected", false, "not-a-directory", 0]);
+  assert.deepEqual([...status(plan.items[0]), plan.items[0]?.bytes],["protected", false, "not-a-directory", 0]);
 
   // Even a plan that says removable is checked again before anything goes.
   const forged = { ...plan, items: [{ ...plan.items[0], removable: true, lastActivityAt: new Date(later(1)).toISOString() }] };
@@ -369,7 +374,7 @@ test("plan: --repo narrows it, and idleDays must be a whole number", () => {
 });
 
 test("pullState: merged, closed, open, a branch key, and a failed lookup", () => {
-  const api = (state, merged_at = null) => () => ({ state, merged_at });
+  const api = (state, /** @type {string | null} */ merged_at = null) => () => ({ state, merged_at });
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("closed", "2026-01-01T00:00:00Z") }).state, "merged");
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("closed") }).state, "closed");
   assert.equal(pullState({ repo: "a/b", key: "1", api: api("open") }).state, "open");
@@ -379,6 +384,11 @@ test("pullState: merged, closed, open, a branch key, and a failed lookup", () =>
 });
 
 const BIN = new URL("../src/cli/main.mjs", import.meta.url).pathname;
+/**
+ * @param {string} state
+ * @param {string[]} args
+ * @param {{ actor?: string, text?: boolean }} [options]
+ */
 function cli(state, args, { actor, text = false } = {}) {
   const env = { ...process.env };
   delete env.AGENT_REVIEW_ACTOR;

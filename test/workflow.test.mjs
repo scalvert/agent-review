@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   FORBIDDEN,
@@ -32,7 +32,7 @@ const SONNET = "anthropic/sonnet";
 const GPT = "openai/gpt-5.5";
 
 // Refused with exactly these reason codes.
-const refused = (code, reasons) => (e) => {
+const refused = (code, reasons) => (/** @type {any} */ e) => {
   assert.equal(e.code, code, e.message);
   if (reasons) assert.deepEqual(e.reasons.map((r) => r.code), reasons);
   return true;
@@ -245,7 +245,7 @@ test("a pull request that weakens its policy is reviewed under the trusted one, 
   const s = review.start({ git: repo.adapter, targetRef: "main", head: "feature", actor: AGENT }).state;
   assert.equal(s.rounds[1].plan.requirements.minFamilies, 2);
   assert.deepEqual(next(s).human.map((h) => h.code), ["policy-change"]);
-  assert.throws(() => review.start({ git: repo.adapter, targetRef: "main", head, actor: AGENT, overrides: { independence: { minFamilies: 1 } } }), (e) => e.code === WEAKENING);
+  assert.throws(() => review.start({ git: repo.adapter, targetRef: "main", head, actor: AGENT, overrides: { independence: { minFamilies: 1 } } }), (/** @type {any} */ e) => e.code === WEAKENING);
 });
 
 test("a change to an escalation path goes to a person", () => {
@@ -454,7 +454,7 @@ test("the round cap: an agent is refused past it, a person can go past it, and v
   };
   again("two");
   assert.throws(() => again("three"), refused(REFUSED, ["round-cap"]));
-  assert.throws(() => again("three-b", AGENT, true), (e) => e.code === "workflow/forbidden", "--past-cap is a person's call");
+  assert.throws(() => again("three-b", AGENT, true), (/** @type {any} */ e) => e.code === "workflow/forbidden", "--past-cap is a person's call");
   const s = again("three-c", HUMAN, true).state;
   assert.equal(s.round, 3);
   assert.equal(s.rounds[3].pastCap, true);
@@ -534,7 +534,7 @@ test("a finding reported in an earlier round can be disposed in a later one", ()
   const s = review.dispose({ finding: 1, as: "fixed", actor: AGENT }).state;
   assert.equal(s.findings.find((f) => f.number === 1).disposition.as, "fixed");
   // Clearing it is still a person's call, and a dropped candidate has no finding number.
-  assert.throws(() => review.dispose({ finding: 1, as: "wrong", actor: AGENT }), (e) => e.code === "workflow/forbidden");
+  assert.throws(() => review.dispose({ finding: 1, as: "wrong", actor: AGENT }), (/** @type {any} */ e) => e.code === "workflow/forbidden");
   assert.throws(() => review.dispose({ finding: 2, as: "fixed", actor: AGENT }), refused(REFUSED, ["unknown-finding"]));
   assert.throws(() => review.dispose({ finding: "F1", as: "fixed", actor: AGENT }), refused(WORKFLOW_INVALID), "an internal key is not a number");
 });
@@ -646,10 +646,10 @@ test("sparse lists and URLs that are not https URLs are refused before anything 
   assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1, { instances: sparse })] }), refused(REFUSED, ["finding-field"]));
   assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1, { instances: [{ file: "   " }] })] }), refused(REFUSED, ["finding-field"]));
   const holes = new Array(1);
-  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: holes }), (e) => e.code === WORKFLOW_INVALID);
+  assert.throws(() => review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: holes }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID);
   review.recordRun({ slot: "correctness", status: "ok", model: OPUS, head, actor: AGENT, findings: [finding(1)] });
   for (const url of ["https://", "https://a b", "http://example.com", new URL("https://example.com/x")]) {
-    assert.throws(() => review.link({ finding: 1, thread: "T1", url, actor: AGENT }), (e) => e.code === WORKFLOW_INVALID, String(url));
+    assert.throws(() => review.link({ finding: 1, thread: "T1", url, actor: AGENT }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID, String(url));
   }
 });
 
@@ -677,7 +677,7 @@ test("a finding can be linked to the host's review thread, by finding number", (
   }
   review.report({ actor: AGENT });
   assert.throws(() => review.link({ finding: 9, thread: "PRRT_1", actor: AGENT }), refused(REFUSED, ["unknown-finding"]));
-  assert.throws(() => review.link({ finding: 1, thread: "PRRT_1", url: "http://x", actor: AGENT }), (e) => e.code === WORKFLOW_INVALID);
+  assert.throws(() => review.link({ finding: 1, thread: "PRRT_1", url: "http://x", actor: AGENT }), (/** @type {any} */ e) => e.code === WORKFLOW_INVALID);
   review.link({ finding: 1, thread: "PRRT_1", url: "https://github.com/acme/widgets/pull/7#discussion_r1", actor: AGENT });
   assert.equal(review.link({ finding: 1, thread: "PRRT_1", url: "https://github.com/acme/widgets/pull/7#discussion_r1", actor: AGENT }).changed, false);
   const f = review.read().findings.find((x) => x.number === 1);

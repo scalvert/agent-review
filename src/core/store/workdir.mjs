@@ -36,6 +36,11 @@ function checkLeaseId(id) {
 // lease no longer counts, so a crashed agent does not hold a directory for
 // the rest of its lease. A pid never makes a lease last longer. A renewal
 // without a pid keeps the one the lease already has.
+/**
+ * @param {string} root
+ * @param {{ repo?: any, key?: any }} ref
+ * @param {{ actor?: string | undefined, lease?: string | null | undefined, leaseMs?: number | undefined, pid?: number | null | undefined, now?: number | undefined }} [options]
+ */
 export function workdir(root, ref, { actor, lease = null, leaseMs = DEFAULT_LEASE_MS, pid = null, now = Date.now() } = {}) {
   const paths = reviewPaths(root, ref);
   if (typeof actor !== "string" || !ACTOR.test(actor)) throw new StoreError(INVALID, `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`);
@@ -68,6 +73,11 @@ export function workdir(root, ref, { actor, lease = null, leaseMs = DEFAULT_LEAS
 
 // End a lease. Releasing one that is already gone is not an error, so a
 // retry is safe.
+/**
+ * @param {string} root
+ * @param {{ repo?: any, key?: any }} ref
+ * @param {{ lease?: any, actor?: any }} options
+ */
 export function releaseWorkdir(root, ref, { lease, actor }) {
   checkLeaseId(lease);
   if (typeof actor !== "string" || !ACTOR.test(actor)) throw new StoreError(INVALID, `actor must be human:<name> or agent:<runtime>, got ${JSON.stringify(actor)}`);

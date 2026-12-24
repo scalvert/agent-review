@@ -15,6 +15,11 @@ const needsClassification = (r) => r.policy.resolved.actions?.merge?.enabled ===
 
 const pendingSlots = (r) => r.plan.slots.filter((s) => r.runs[s.id]?.status !== "ok" && !r.gaps[s.id]);
 
+// The shape of the answer depends on its status. Inferred from JavaScript,
+// that is a union where each field exists on one member only, so callers
+// could not read report or action.categories. The move to TypeScript (#17)
+// gives it a real type.
+/** @returns {any} */
 export function next(state) {
   const r = activeRound(state);
   const open = state.escalations.filter((x) => x.status === "open" && x.round === state.round);

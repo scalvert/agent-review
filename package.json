@@ -28,10 +28,13 @@
     "test": "node --test test/*.test.mjs",
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
-    "review-pr": "tsx .sandcastle/review.ts"
+    "review-pr": "tsx .sandcastle/review.ts",
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@ai-hero/sandcastle": "^0.20.0",
-    "tsx": "^4.23.16"
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
   }
 }

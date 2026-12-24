@@ -22,6 +22,7 @@ export function keyFile(key) {
 
 export const decodeKeyFile = (name) => decodeURIComponent(name);
 
+/** @param {{ repo?: unknown, key?: unknown }} [ref] */
 export function checkRef({ repo, key } = {}) {
   if (typeof repo !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
     throw new StoreError(INVALID, `repo must be owner/name, got ${JSON.stringify(repo)}`);
@@ -36,7 +37,8 @@ export function checkRef({ repo, key } = {}) {
 // never see it.
 export function reviewPaths(root, ref) {
   const { repo, key } = checkRef(ref);
-  const [owner, name] = repo.split("/");
+  // checkRef has matched repo against owner/name, so there are two parts.
+  const [owner, name] = /** @type {[string, string]} */ (repo.split("/"));
   const dir = join(root, "v2", owner, name, keyFile(key));
   return { dir, log: join(dir, "events.jsonl"), snapshot: join(dir, "snapshot.json"), lock: join(dir, "lock"), work: join(dir, "work") };
 }
