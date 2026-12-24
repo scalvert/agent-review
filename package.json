@@ -50,6 +50,7 @@
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
     "review-pr": "tsx .sandcastle/review.ts",
+    "review:smoke": "tsx scripts/review/smoke.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
