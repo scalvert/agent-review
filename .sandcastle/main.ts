@@ -8,26 +8,37 @@ import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
  *
- *   npm run sandcastle -- <issue-number> [branch-name] [base-branch]
+ *   npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>]
+ *     [--feedback <file>]
  *
- * The branch defaults to `issue-<number>` and the base to `main`. The agent's
- * commits land on the branch. When the agent signals completion with at least
- * one commit, this script pushes the branch and opens a draft pull request
- * that closes the issue. The agent never pushes or opens the PR itself, and
- * nothing is merged or published. Run it from a shell where `gh` is logged in
- * to the account that owns the repo: the issue is read, and the PR is opened,
- * here on the host, so the sandbox needs no GitHub token.
+ * The branch defaults to `issue-<number>`. A new branch starts from the base on
+ * GitHub (`origin/main` by default), fetched first. With `--feedback`, the
+ * agent fixes what a review found, on the existing branch. When the agent
+ * signals completion with at least one commit, this script checks the branch,
+ * pushes it, and opens a pull request that closes the issue, or updates the one
+ * already open. The agent never pushes or opens the PR itself. Run it from a
+ * shell where `gh` is logged in to the account that owns the repo: the issue is
+ * read, and the PR is opened, here on the host, so the sandbox needs no token.
  */
-const [issueArg, branchArg, baseArg] = process.argv.slice(2);
-const issueNumber = Number(issueArg);
-const baseBranch = baseArg ?? "main";
+const argv = process.argv.slice(2);
+const flag = (name: string) => {
+  const i = argv.indexOf(`--${name}`);
+  return i === -1 ? undefined : argv[i + 1];
+};
+const issueNumber = Number(argv[0]);
+const baseBranch = flag("base") ?? "main";
+const branchArg = flag("branch");
+const feedbackFile = flag("feedback");
 
 if (!Number.isInteger(issueNumber) || issueNumber < 1) {
   console.error(
-    "Usage: npm run sandcastle -- <issue-number> [branch-name] [base-branch]",
+    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>]",
   );
   process.exit(2);
 }
+
+const feedback = feedbackFile ? readFileSync(feedbackFile, "utf8") : "";
+execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inherit" });
 
 const issue = JSON.parse(
   execFileSync(
@@ -39,8 +50,8 @@ const issue = JSON.parse(
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
-if (issue.body.includes("!`") || issue.title.includes("!`")) {
-  console.error(`Issue #${issueNumber} contains a shell expression. Refusing to run.`);
+if ([issue.body, issue.title, feedback].some((text) => text.includes("!`"))) {
+  console.error(`Issue #${issueNumber} or its feedback contains a shell expression. Refusing to run.`);
   process.exit(1);
 }
 
@@ -58,18 +69,19 @@ const result = await run({
     },
   }),
   sandbox: seatbelt(),
-  // A new branch starts from the base explicitly: left to Sandcastle, it started
-  // from the main checkout's HEAD, not this worktree's.
+  // A new branch starts from the base on GitHub explicitly: left to Sandcastle,
+  // it started from the main checkout's HEAD, which may be stale.
   branchStrategy: {
     type: "branch",
     branch: branchArg ?? `issue-${issueNumber}`,
-    baseBranch,
+    baseBranch: `origin/${baseBranch}`,
   },
   promptFile: "./.sandcastle/prompt.md",
   promptArgs: {
     ISSUE_NUMBER: issueNumber,
     ISSUE_TITLE: issue.title,
     ISSUE_BODY: issue.body,
+    REVIEW_FEEDBACK: feedback || "None. This is the first pass.",
   },
   maxIterations: 3,
   hooks: {
@@ -154,11 +166,10 @@ execFileSync("git", ["push", "--set-upstream", "origin", result.branch], {
 if (open[0]) {
   console.log(`Pushed to the open pull request: ${open[0].url}`);
 } else {
-  const commits = git(["log", "--format=- %h %s", `${baseBranch}..${result.branch}`]);
+  const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);
   const url = gh([
     "pr",
     "create",
-    "--draft",
     "--base",
     baseBranch,
     "--head",
@@ -168,11 +179,11 @@ if (open[0]) {
     "--body",
     [
       `Closes #${issueNumber}`,
-      "Opened automatically after a Sandcastle run. A person reviews and merges it.",
+      "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
       `Commits:\n${commits}`,
       ...(notes.length ? [`Check notes:\n${notes.map((n) => `- ${n}`).join("\n")}`] : []),
       "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
     ].join("\n\n"),
   ]);
-  console.log(`Opened draft pull request: ${url}`);
+  console.log(`Opened pull request: ${url}`);
 }

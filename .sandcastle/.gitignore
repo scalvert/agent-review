@@ -1,3 +1,5 @@
 .env
 logs/
 worktrees/
+reviews/
+factory.lock
