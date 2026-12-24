@@ -13,20 +13,21 @@
 
 ## Commands
 
-| Command                | What it does                                                   |
-| ---------------------- | -------------------------------------------------------------- |
-| `npm run build`        | Builds `dist/` with tsup.                                      |
-| `npm run dev`          | Rebuilds on change.                                            |
-| `npm test`             | Builds, then runs the Vitest tests once.                       |
-| `npm run test:watch`   | Runs Vitest in watch mode.                                     |
-| `npm run test:package` | Packs the package and smoke-tests the result. Needs a build.   |
-| `npm run typecheck`    | Type-checks with `tsc --noEmit`.                               |
-| `npm run lint`         | Lints with ESLint. `npm run lint:fix` fixes what it can.       |
-| `npm run format:check` | Checks formatting with Prettier. `npm run format` rewrites.    |
-| `npm run test:all`     | Lint, typecheck, build, test and the package smoke test.       |
-| `npm run factory`      | Runs the factory over the owner's open issues. Host only.      |
-| `npm run sandcastle`   | Implements one issue in a sandbox and opens its PR. Host only. |
-| `npm run review-pr`    | Runs the review agent on a pull request. Host only.            |
+| Command                | What it does                                                    |
+| ---------------------- | --------------------------------------------------------------- |
+| `npm run build`        | Builds `dist/` with tsup.                                       |
+| `npm run dev`          | Rebuilds on change.                                             |
+| `npm test`             | Builds, then runs the Vitest tests once.                        |
+| `npm run test:watch`   | Runs Vitest in watch mode.                                      |
+| `npm run test:package` | Packs the package and smoke-tests the result. Needs a build.    |
+| `npm run typecheck`    | Type-checks with `tsc --noEmit`.                                |
+| `npm run lint`         | Lints with ESLint. `npm run lint:fix` fixes what it can.        |
+| `npm run format:check` | Checks formatting with Prettier. `npm run format` rewrites.     |
+| `npm run test:all`     | Lint, typecheck, build, test and the package smoke test.        |
+| `npm run factory`      | Runs the factory over the owner's open issues. Host only.       |
+| `npm run sandcastle`   | Implements one issue in a sandbox and opens its PR. Host only.  |
+| `npm run review-pr`    | Runs the review agent on a pull request. Host only.             |
+| `npm run review:smoke` | Sends one prompt to each review agent. Calls models. Host only. |
 
 Run `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` before each commit. CI runs the same checks, plus the package smoke test on Node 22 and 24.
 
