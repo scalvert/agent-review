@@ -160,7 +160,7 @@ export function applyGc(root, plan, { now = Date.now(), checkRepo = () => [] } =
           if (!fresh) return { ...item, removed: true, reasons: [...item.reasons, { code: "gone", message: "already removed" }] };
           if (!fresh.removable) return { ...fresh, removed: false };
           // A removable item is a real directory, so it has an activity time.
-          if (Date.parse(/** @type {string} */ (fresh.lastActivityAt)) >Date.parse(item.lastActivityAt)) return kept(fresh, "changed", "the work directory changed after the plan was made");
+          if (Date.parse(/** @type {string} */ (fresh.lastActivityAt)) > Date.parse(item.lastActivityAt)) return kept(fresh, "changed", "the work directory changed after the plan was made");
           rmSync(paths.work, { recursive: true });
           pruneLeases(root, item, { now });
           return { ...fresh, removed: true };
