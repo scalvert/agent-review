@@ -12,7 +12,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: jdx/mise-action@v2
       - run: npm ci
       - run: npm run lint
@@ -31,7 +31,7 @@ jobs:
       # Overrides the Node version that mise.toml pins.
       MISE_NODE_VERSION: ${{ matrix.node }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: jdx/mise-action@v2
       - run: node --version
       - run: npm ci
