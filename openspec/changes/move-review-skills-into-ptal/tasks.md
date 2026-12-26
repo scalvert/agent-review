@@ -10,10 +10,10 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 2. Host adapter interface and GitHub adapter
 
-- [ ] 2.1 Define the `HostAdapter` interface and the `ChangeRef`, `HostFacts`, `Thread` and `ReviewDraft` types in `src/adapters/host.ts`. Verify: typecheck passes and `test/boundaries` still shows the core importing no adapter.
-- [ ] 2.2 Move `pullState` and `githubFacts` behind a GitHub adapter that implements `changeState` and `eligibilityFacts`, with no change in behavior. Verify: the existing eligibility and gc tests pass unchanged.
-- [ ] 2.3 Add `listThreads`, `reply`, `resolve` and `submitReview` to the GitHub adapter through `gh api graphql`, with an injectable runner. Verify: unit tests with recorded responses cover each call and its error paths.
-- [ ] 2.4 Add a contract test suite that any adapter must pass, and run it against the GitHub adapter. Verify: the suite passes for GitHub and fails when a required field is removed.
+- [x] 2.1 Define the `HostAdapter` interface and the `ChangeRef`, `HostFacts`, `Thread` and `ReviewDraft` types in `src/adapters/host.ts`. Verify: typecheck passes and `test/boundaries` still shows the core importing no adapter.
+- [x] 2.2 Move `pullState` and `githubFacts` behind a GitHub adapter that implements `changeState` and `eligibilityFacts`, with no change in behavior. Verify: the existing eligibility and gc tests pass unchanged.
+- [x] 2.3 Add `listThreads`, `reply`, `resolve` and `submitReview` to the GitHub adapter through `gh api graphql`, with an injectable runner. Verify: unit tests with recorded responses cover each call and its error paths.
+- [x] 2.4 Add a contract test suite that any adapter must pass, and run it against the GitHub adapter. Verify: the suite passes for GitHub and fails when a required field is removed.
 
 ## 3. Host selection and the policy's host field
 

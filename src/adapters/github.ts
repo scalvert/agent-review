@@ -1,19 +1,27 @@
-// Read-only GitHub facts for merge eligibility. It never writes to GitHub.
+// The GitHub host adapter. Change state and eligibility facts are read
+// through the REST API; review threads and reviews go through GraphQL. The
+// only writes are a thread reply, resolving a thread, and one comment-only
+// review. It never approves, requests changes or merges.
 //
 // api(path) returns the parsed JSON for a GET request, or throws with
-// .status for an HTTP error. The default uses the gh command, which must be
-// signed in; tests pass a fake.
+// .status for an HTTP error. gh(args, input) runs the gh command and returns
+// its output. Both default to the real gh, which must be signed in; tests
+// pass fakes that replay recorded responses.
 import { execFileSync } from 'node:child_process';
-import type {
-  ApprovalsFact,
-  BranchProtectionFact,
-  CheckRunFact,
-  ChecksFact,
-  CommitFact,
-} from '../core/decide/eligibility.ts';
-import type { BranchTip } from '../core/policy/trust.ts';
-import type { HostState } from '../core/workflow/workdirs.ts';
+import type { CheckRunFact, CommitFact } from '../core/decide/eligibility.ts';
 import { processOutput } from './git.ts';
+import type {
+  ChangeRef,
+  ChangeState,
+  HostAdapter,
+  HostFacts,
+  HostRunner,
+  LinkedThread,
+  ReviewDraft,
+  SubmittedReview,
+  Thread,
+  ThreadComment,
+} from './host.ts';
 
 /**
  * Reads one GitHub API path and returns its parsed JSON. The JSON is
@@ -25,18 +33,7 @@ export type GitHubApi = (path: string) => any;
 /**
  * The facts GitHub knows about a pull request.
  */
-export interface GitHubFacts {
-  observedAt: string;
-  target: BranchTip;
-  head: string;
-  author: { login: string | null; type: string | null };
-  commits: CommitFact[];
-  commitsComplete: boolean;
-  changedPaths: string[];
-  checks: ChecksFact & { runs: CheckRunFact[] };
-  approvals: ApprovalsFact;
-  branchProtection: BranchProtectionFact;
-}
+export type GitHubFacts = HostFacts;
 
 // The HTTP status an API error carries, if any.
 const statusOf = (error: unknown): unknown =>
@@ -106,7 +103,7 @@ export function pullState({
   repo: string;
   key: string;
   api?: GitHubApi | undefined;
-}): HostState & { reason: string | null } {
+}): ChangeState {
   if (!/^[1-9][0-9]*$/.test(String(key)))
     return { state: 'unknown', reason: 'the key is a branch, not a pull request number' };
   try {
@@ -245,5 +242,351 @@ export function githubFacts({
       satisfied: isProtectionKnown ? pr.mergeable_state === 'clean' : null,
       mergeableState: pr.mergeable_state ?? null,
     },
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed GitHub GraphQL JSON, read field by field as GitHub documents it
+type GraphQLData = any;
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/**
+ * Runs the gh command and returns its standard output.
+ * @param cliArguments The arguments after gh.
+ * @param input Standard input for the command, if any.
+ * @returns What gh printed.
+ */
+export function ghRun(cliArguments: string[], input?: string): string {
+  try {
+    return execFileSync('gh', cliArguments, {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      ...(input !== undefined && { input }),
+    });
+  } catch (error) {
+    const said = String(processOutput(error)).trim();
+    throw new Error(`gh ${cliArguments.slice(0, 2).join(' ')}: ${said}`, { cause: error });
+  }
+}
+
+/**
+ * Sends one GraphQL request through gh and returns its data. The request
+ * goes on standard input, so no text passes through a command line.
+ * @param gh Runs gh.
+ * @param query The GraphQL document; its operation's name labels errors.
+ * @param variables The query's variables.
+ * @returns The response's data.
+ */
+function graphql(gh: HostRunner, query: string, variables: Record<string, unknown>): GraphQLData {
+  const name = /^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? 'request';
+  const fail = (why: string): never => {
+    throw new Error(`GitHub GraphQL ${name}: ${why}`);
+  };
+  let out = '';
+  try {
+    out = gh(['api', 'graphql', '--input', '-'], JSON.stringify({ query, variables }));
+  } catch (error) {
+    fail(messageOf(error));
+  }
+  let parsed: GraphQLData;
+  try {
+    parsed = JSON.parse(out);
+  } catch {
+    fail('the response is not JSON');
+  }
+  if (Array.isArray(parsed?.errors) && parsed.errors.length > 0)
+    fail(parsed.errors.map((problem: { message?: unknown }) => String(problem.message)).join('; '));
+  if (parsed?.data === null || typeof parsed?.data !== 'object') fail('the response has no data');
+  return parsed.data;
+}
+
+/**
+ * The owner, name and pull request number of a change.
+ * @param change Thechange.
+ * @returns The parts GraphQL takes.
+ */
+function pullRequestOf(change: ChangeRef): { owner: string; name: string; number: number } {
+  const [owner, name, ...rest] = String(change.repo).split('/');
+  if (!owner || !name || rest.length > 0)
+    throw new Error(`GitHub: ${JSON.stringify(change.repo)} is not a repository as owner/name`);
+  if (!/^[1-9][0-9]*$/.test(String(change.key)))
+    throw new Error(`GitHub: ${JSON.stringify(change.key)} is a branch, not a pull request number`);
+  return { owner, name, number: Number(change.key) };
+}
+
+/**
+ * Checks that a thread ID is a non-empty string.
+ * @param threadId The thread's ID.
+ */
+function needThreadId(threadId: string): void {
+  if (typeof threadId !== 'string' || !threadId.trim())
+    throw new Error('GitHub: a thread ID is needed');
+}
+
+const COMMENT_FIELDS = 'id author { login } body createdAt url';
+
+const THREADS_QUERY = `query PullRequestThreads($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line originalLine
+          comments(first: 100) {
+            pageInfo { hasNextPage endCursor }
+            nodes { ${COMMENT_FIELDS} }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const THREAD_COMMENTS_QUERY = `query ThreadComments($id: ID!, $cursor: String) {
+  node(id: $id) {
+    ... on PullRequestReviewThread {
+      comments(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${COMMENT_FIELDS} }
+      }
+    }
+  }
+}`;
+
+const REPLY_MUTATION = `mutation ReplyToThread($threadId: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) {
+    comment { id url }
+  }
+}`;
+
+const RESOLVE_MUTATION = `mutation ResolveThread($threadId: ID!) {
+  resolveReviewThread(input: { threadId: $threadId }) {
+    thread { id isResolved }
+  }
+}`;
+
+const PULL_REQUEST_QUERY = `query PullRequestForReview($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) { id headRefOid }
+  }
+}`;
+
+// event is always COMMENT: the review never approves or requests changes.
+const REVIEW_MUTATION = `mutation SubmitReview($pullRequestId: ID!, $commitOID: GitObjectID!, $body: String!, $threads: [DraftPullRequestReviewThread!]) {
+  addPullRequestReview(input: { pullRequestId: $pullRequestId, commitOID: $commitOID, body: $body, event: COMMENT, threads: $threads }) {
+    pullRequestReview {
+      id url
+      comments(first: 100) { nodes { id path body } }
+    }
+  }
+}`;
+
+// The review's comments come back in one page of this size, so a review
+// holds at most this many line comments.
+const MAX_REVIEW_COMMENTS = 100;
+
+/**
+ * A comment from GraphQL, in the adapter's shape.
+ * @param c The comment node.
+ * @returns The comment.
+ */
+const toComment = (c: GraphQLData): ThreadComment => ({
+  id: c.id,
+  author: c.author?.login ?? null,
+  body: c.body,
+  createdAt: c.createdAt,
+  url: c.url,
+});
+
+/**
+ * The pull request node of a response, or an error when it does not exist.
+ * @param data The response's data.
+ * @param change Thechange it was asked for.
+ * @returns The pull request node.
+ */
+function pullRequestNode(data: GraphQLData, change: ChangeRef): GraphQLData {
+  const pr = data?.repository?.pullRequest;
+  if (!pr) throw new Error(`GitHub: no pull request #${change.key} in ${change.repo}`);
+  return pr;
+}
+
+/**
+ * Every review thread on a pull request, with every comment.
+ * @param gh Runs gh.
+ * @param change Thepull request.
+ * @returns The threads, in the order GitHub lists them.
+ */
+function listThreads(gh: HostRunner, change: ChangeRef): Thread[] {
+  const { owner, name, number } = pullRequestOf(change);
+  const threads: Thread[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const data = graphql(gh, THREADS_QUERY, { owner, name, number, cursor });
+    const page = pullRequestNode(data, change).reviewThreads;
+    const nodes: GraphQLData[] = page?.nodes ?? [];
+    for (const n of nodes) {
+      const comments: ThreadComment[] = (n.comments?.nodes ?? []).map((c: GraphQLData) =>
+        toComment(c)
+      );
+      let more = n.comments?.pageInfo;
+      while (more?.hasNextPage) {
+        const next = graphql(gh, THREAD_COMMENTS_QUERY, { id: n.id, cursor: more.endCursor });
+        const c = next?.node?.comments;
+        if (!c) throw new Error(`GitHub: the comments of thread ${n.id} cannot be read`);
+        comments.push(...(c.nodes ?? []).map((node: GraphQLData) => toComment(node)));
+        more = c.pageInfo;
+      }
+      threads.push({
+        id: n.id,
+        path: n.path,
+        line: n.line ?? n.originalLine ?? null,
+        author: comments[0]?.author ?? null,
+        resolved: n.isResolved === true,
+        outdated: n.isOutdated === true,
+        url: comments[0]?.url ?? '',
+        comments,
+      });
+    }
+    if (!page?.pageInfo?.hasNextPage) return threads;
+    cursor = page.pageInfo.endCursor;
+  }
+}
+
+/**
+ * Refuses a review draft with the reason.
+ * @param why What is wrong with it.
+ */
+function bad(why: string): never {
+  throw new Error(`GitHub: the review cannot be submitted: ${why}`);
+}
+
+/**
+ * Checks a review draft before anything reaches GitHub.
+ * @param review The draft.
+ */
+function checkDraft(review: ReviewDraft): void {
+  if (!/^[0-9a-f]{40}$/.test(String(review?.commitId))) bad('commitId must be a full commit SHA');
+  if (typeof review.body !== 'string') bad('body must be text');
+  if (!Array.isArray(review.comments)) bad('comments must be a list');
+  if (!review.body.trim() && review.comments.length === 0)
+    bad('it has neither a body nor a line comment');
+  if (review.comments.length > MAX_REVIEW_COMMENTS)
+    bad(
+      `it has ${review.comments.length} line comments, and one review holds at most ${MAX_REVIEW_COMMENTS}`
+    );
+  const references = new Set<string>();
+  for (const c of review.comments) {
+    const where = `comment ${JSON.stringify(c.ref)}`;
+    if (typeof c.ref !== 'string' || !c.ref) bad('every line comment needs a ref');
+    if (references.has(c.ref)) bad(`${where} appears twice`);
+    references.add(c.ref);
+    if (typeof c.path !== 'string' || !c.path) bad(`${where} has no path`);
+    if (!Number.isSafeInteger(c.line) || c.line < 1) bad(`${where} has no line`);
+    if (
+      c.startLine !== undefined &&
+      (!Number.isSafeInteger(c.startLine) || c.startLine < 1 || c.startLine >= c.line)
+    )
+      bad(`${where} starts at line ${c.startLine}, which is not before line ${c.line}`);
+    if (typeof c.body !== 'string' || !c.body.trim()) bad(`${where} has no text`);
+  }
+}
+
+/**
+ * Submits one comment-only review and finds the thread each line comment opened.
+ * @param gh Runs gh.
+ * @param change Thepull request.
+ * @param review The review.
+ * @returns The review's URL and the threads.
+ */
+function submitReview(gh: HostRunner, change: ChangeRef, review: ReviewDraft): SubmittedReview {
+  const { owner, name, number } = pullRequestOf(change);
+  checkDraft(review);
+  const pr = pullRequestNode(graphql(gh, PULL_REQUEST_QUERY, { owner, name, number }), change);
+  if (pr.headRefOid !== review.commitId)
+    throw new Error(
+      `GitHub: pull request #${number} is at ${pr.headRefOid}, not ${review.commitId}; a new round is needed`
+    );
+  const threads = review.comments.map((c) => ({
+    path: c.path,
+    line: c.line,
+    side: 'RIGHT',
+    ...(c.startLine !== undefined && { startLine: c.startLine, startSide: 'RIGHT' }),
+    body: c.body,
+  }));
+  const data = graphql(gh, REVIEW_MUTATION, {
+    pullRequestId: pr.id,
+    commitOID: review.commitId,
+    body: review.body,
+    threads,
+  });
+  const posted = data?.addPullRequestReview?.pullRequestReview;
+  if (!posted?.url) throw new Error('GitHub: the review was not created');
+  if (review.comments.length === 0) return { url: posted.url, threads: [] };
+
+  // Each line comment opens a thread whose first comment is that comment.
+  // The review's comments are matched to the draft's by path and text, each
+  // used once, and then to their threads by that first comment.
+  const unused: GraphQLData[] = [...(posted.comments?.nodes ?? [])];
+  const byFirstComment = new Map<string, Thread>();
+  for (const t of listThreads(gh, change)) {
+    const first = t.comments[0];
+    if (first) byFirstComment.set(first.id, t);
+  }
+  const linked: LinkedThread[] = [];
+  for (const c of review.comments) {
+    const index = unused.findIndex(
+      (p) => p.path === c.path && String(p.body).trim() === c.body.trim()
+    );
+    const thread = index === -1 ? undefined : byFirstComment.get(unused[index].id);
+    if (!thread)
+      throw new Error(
+        `GitHub: the review was posted at ${posted.url}, but the thread for comment ${JSON.stringify(c.ref)} was not found`
+      );
+    unused.splice(index, 1);
+    linked.push({ ref: c.ref, threadId: thread.id, url: thread.url });
+  }
+  return { url: posted.url, threads: linked };
+}
+
+/**
+ * The GitHub host adapter.
+ * @param options How to reach GitHub, and the clock.
+ * @param options.api Reads one REST API path; gh by default.
+ * @param options.gh Runs gh, for GraphQL; the real gh by default.
+ * @param options.now The clock, as an ISO timestamp.
+ * @returns The adapter.
+ */
+export function githubAdapter({
+  api = ghApi,
+  gh = ghRun,
+  now,
+}: {
+  api?: GitHubApi | undefined;
+  gh?: HostRunner | undefined;
+  now?: (() => string) | undefined;
+} = {}): HostAdapter {
+  return {
+    kind: 'github',
+    changeState: (change) => pullState({ repo: change.repo, key: change.key, api }),
+    eligibilityFacts: (change) => githubFacts({ repo: change.repo, number: change.key, api, now }),
+    listThreads: (change) => listThreads(gh, change),
+    reply(change, threadId, body) {
+      pullRequestOf(change);
+      needThreadId(threadId);
+      if (typeof body !== 'string' || !body.trim()) throw new Error('GitHub: a reply needs text');
+      const data = graphql(gh, REPLY_MUTATION, { threadId, body });
+      if (!data?.addPullRequestReviewThreadReply?.comment?.id)
+        throw new Error(`GitHub: the reply to thread ${threadId} was not created`);
+    },
+    resolve(change, threadId) {
+      pullRequestOf(change);
+      needThreadId(threadId);
+      const data = graphql(gh, RESOLVE_MUTATION, { threadId });
+      if (data?.resolveReviewThread?.thread?.isResolved !== true)
+        throw new Error(`GitHub: thread ${threadId} was not resolved`);
+    },
+    submitReview: (change, review) => submitReview(gh, change, review),
   };
 }

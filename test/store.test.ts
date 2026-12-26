@@ -277,21 +277,33 @@ function writer(
   });
 }
 
-test('40 parallel writer processes: every event lands, with unique sequence numbers', async () => {
-  const r = root();
-  const results = await Promise.all(Array.from({ length: 40 }, (_, index) => writer(r, index + 1)));
-  assert.deepEqual(
-    results.filter((x) => x.status !== 0),
-    []
-  );
-  const { events } = openLog<unknown, Wrote>(r, REF).read();
-  assert.equal(events.length, 40);
-  assert.deepEqual(
-    events.map((logged) => logged.seq),
-    Array.from({ length: 40 }, (_, index) => index + 1)
-  );
-  assert.deepEqual(new Set(events.map((logged) => logged.data.n)).size, 40);
-});
+// Each writer is a fresh Node process that strips the types from the whole
+// source tree before it appends, and all 40 start at once while other test
+// files run their own processes. On a three-core macOS CI runner that alone
+// takes more than Vitest's default 5 seconds, so this test gets 30 seconds.
+test(
+  '40 parallel writer processes: every event lands, with unique sequence numbers',
+  {
+    timeout: 30_000,
+  },
+  async () => {
+    const r = root();
+    const results = await Promise.all(
+      Array.from({ length: 40 }, (_, index) => writer(r, index + 1))
+    );
+    assert.deepEqual(
+      results.filter((x) => x.status !== 0),
+      []
+    );
+    const { events } = openLog<unknown, Wrote>(r, REF).read();
+    assert.equal(events.length, 40);
+    assert.deepEqual(
+      events.map((logged) => logged.seq),
+      Array.from({ length: 40 }, (_, index) => index + 1)
+    );
+    assert.deepEqual(new Set(events.map((logged) => logged.data.n)).size, 40);
+  }
+);
 
 test('a held lock: the writer fails with store/busy and writes nothing', async () => {
   const r = root();
