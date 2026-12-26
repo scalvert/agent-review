@@ -102,4 +102,4 @@ agent-review eligibility check --repo acme/widgets --key 9 --pr 9 --text
 agent-review merge dry-run --repo acme/widgets --key 9 --pr 9
 ```
 
-With `--pr`, facts come from GitHub and the local repository, so fetch the pull request's head first. With `--facts <file>`, they come from a JSON file. `merge dry-run --recheck-facts <file>` uses a second file for the recheck, so you can see what a moved head does.
+With `--pr`, facts come from the code host and the local repository, so fetch the pull request's head first. The host is chosen from the `origin` remote, the user's configuration and the policy's `host`, as [the policy docs](policy.md#host) describe, and its CLI must be installed and signed in. Only GitHub on github.com has an adapter so far; any other host is refused with a reason. With `--facts <file>`, they come from a JSON file. `merge dry-run --recheck-facts <file>` uses a second file for the recheck, so you can see what a moved head does.

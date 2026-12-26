@@ -42,13 +42,14 @@ const statusOf = (error: unknown): unknown =>
 /**
  * Reads a GitHub API path with the gh command.
  * @param path The API path, such as repos/owner/name/pulls/1.
+ * @param cli The gh command to run; gh by default.
  * @returns The parsed JSON response.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- parsed GitHub API JSON, read field by field as GitHub documents it
-export function ghApi(path: string): any {
+export function ghApi(path: string, cli = 'gh'): any {
   try {
     return JSON.parse(
-      execFileSync('gh', ['api', '-H', 'Accept: application/vnd.github+json', path], {
+      execFileSync(cli, ['api', '-H', 'Accept: application/vnd.github+json', path], {
         encoding: 'utf8',
         maxBuffer: 64 << 20,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -255,11 +256,12 @@ const messageOf = (error: unknown): string =>
  * Runs the gh command and returns its standard output.
  * @param cliArguments The arguments after gh.
  * @param input Standard input for the command, if any.
+ * @param cli The gh command to run; gh by default.
  * @returns What gh printed.
  */
-export function ghRun(cliArguments: string[], input?: string): string {
+export function ghRun(cliArguments: string[], input?: string, cli = 'gh'): string {
   try {
-    return execFileSync('gh', cliArguments, {
+    return execFileSync(cli, cliArguments, {
       encoding: 'utf8',
       maxBuffer: 64 << 20,
       stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -556,16 +558,20 @@ function submitReview(gh: HostRunner, change: ChangeRef, review: ReviewDraft): S
  * @param options.api Reads one REST API path; gh by default.
  * @param options.gh Runs gh, for GraphQL; the real gh by default.
  * @param options.now The clock, as an ISO timestamp.
+ * @param options.cli The gh command that api and gh run by default; gh
+ * when omitted.
  * @returns The adapter.
  */
 export function githubAdapter({
-  api = ghApi,
-  gh = ghRun,
+  cli = 'gh',
+  api = (path) => ghApi(path, cli),
+  gh = (cliArguments, input) => ghRun(cliArguments, input, cli),
   now,
 }: {
   api?: GitHubApi | undefined;
   gh?: HostRunner | undefined;
   now?: (() => string) | undefined;
+  cli?: string | undefined;
 } = {}): HostAdapter {
   return {
     kind: 'github',

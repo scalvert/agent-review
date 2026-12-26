@@ -54,6 +54,8 @@ import { cliStateRoot } from './state-root.ts';
 export { cliStateRoot } from './state-root.ts';
 
 import { githubAdapter } from '../adapters/github.ts';
+import type { HostAdapter } from '../adapters/host.ts';
+import { chooseHost, hostAdapterFor } from './host.ts';
 import { npmDependencyChanges } from '../adapters/npm.ts';
 import {
   activeRound,
@@ -171,6 +173,7 @@ interface Helpers {
   target: (flag: string | undefined) => string;
   review: () => Review;
   facts: (file: string | undefined) => EligibilityFacts;
+  host: (target: string) => HostAdapter;
 }
 
 /**
@@ -975,8 +978,10 @@ function runCommand(
         if (file) return { ...(readJson(file) as EligibilityFacts), source: 'file' };
         if (!o.pr)
           throw new UsageError('give --pr <number> to read facts from GitHub, or --facts <file>');
-        const host = githubAdapter().eligibilityFacts({ repo: need(o, 'repo'), key: o.pr });
         const round = activeRound(h.review().read());
+        const host = h
+          .host(o.target ?? round?.binding.target.ref ?? h.target(undefined))
+          .eligibilityFacts({ repo: need(o, 'repo'), key: o.pr });
         if (!round)
           return { ...host, mergeBase: null, policyDigest: null, dependencyChanges: null };
         const git = h.git();
@@ -1004,6 +1009,13 @@ function runCommand(
           dependencyChanges: npmDependencyChanges(git, local.mergeBase, host.head),
         };
       },
+      // The host: from the origin remote, the user's configuration, then
+      // the trusted policy at the target. Only a command that calls the
+      // host chooses one, so the others run without its CLI.
+      host: (target) =>
+        hostAdapterFor(
+          chooseHost({ git: h.git(), targetRef: target, repo: o.repo ?? null, environment })
+        ),
     };
     if (o.json && o.text) throw new UsageError('use --json or --text, not both');
     isTextOut = o.text || (!o.json && Boolean(stdout.isTTY));
@@ -1032,9 +1044,9 @@ function runCommand(
       return 2;
     }
     const code = errorCode(error);
-    if (code && /^(workflow|policy|store)\//.test(String(code))) {
-      // A WorkflowError, PolicyError or StoreError: a message, with reasons
-      // or errors.
+    if (code && /^(workflow|policy|store|host)\//.test(String(code))) {
+      // A WorkflowError, PolicyError, StoreError or HostError: a message,
+      // with reasons or errors.
       const refusal = error as Refusal;
       stderr.write(
         isTextOut

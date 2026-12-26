@@ -302,3 +302,50 @@ test('the example policy is valid, and $schema is allowed', () => {
   assert.equal(p.policy.actions.merge.enabled, false);
   assert.throws(() => parse({ version: 1, $schema: 5 }), fails(POLICY_INVALID, ['$schema']));
 });
+
+test('host names the code host, and only github or gitlab', () => {
+  const p = parse({
+    version: 1,
+    host: { kind: 'gitlab', cli: 'glab', url: 'https://gitlab.example.com' },
+  });
+  assert.deepEqual(p.policy.host, {
+    kind: 'gitlab',
+    cli: 'glab',
+    url: 'https://gitlab.example.com',
+  });
+  const plain = parse({ version: 1 });
+  assert.equal(plain.policy.host, undefined, 'host has no default');
+  assert.equal(plain.effectiveDigest, defaultPolicy().effectiveDigest);
+
+  assert.throws(
+    () => parse({ version: 1, host: { kind: 'bitbucket' } }),
+    (error: PolicyError) => {
+      fails(POLICY_INVALID, ['host.kind'])(error);
+      assert.match(error.message, /host\.kind: must be one of github, gitlab, got "bitbucket"/);
+      return true;
+    }
+  );
+  assert.throws(() => parse({ version: 1, host: {} }), fails(POLICY_INVALID, ['host.kind']));
+  assert.throws(
+    () => parse({ version: 1, host: { kind: 'github', token: 'x' } }),
+    fails(POLICY_INVALID, ['host.token'])
+  );
+  assert.throws(
+    () => parse({ version: 1, host: { kind: 'gitlab', cli: 'glab --x' } }),
+    fails(POLICY_INVALID, ['host.cli'])
+  );
+  for (const url of ['gitlab.example.com', 'ssh://gitlab.example.com', 'https://me:pw@x.test'])
+    assert.throws(
+      () => parse({ version: 1, host: { kind: 'gitlab', url } }),
+      fails(POLICY_INVALID, ['host.url']),
+      url
+    );
+});
+
+test('a run cannot override host', () => {
+  const base = parse({ version: 1, host: { kind: 'github' } });
+  assert.throws(
+    () => applyOverrides(base, { host: { kind: 'gitlab' } }),
+    fails(WEAKENING, ['host.kind'])
+  );
+});

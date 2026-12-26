@@ -70,9 +70,33 @@ Every setting is optional, except `version`. The JSON Schema in `schema/policy-v
 | `actions.merge.disqualifying`            | `["blocker", "should-fix"]`        | Severities of reported findings that block a merge until they are disposed of as `wrong`, `intended` or `not-worth-it`.                                                                                                                                                                                                                                                                                                             |
 | `actions.merge.rules`                    | `[]`                               | When a change may merge automatically. See [eligibility](eligibility.md).                                                                                                                                                                                                                                                                                                                                                           |
 
+| `host.kind` | none | The code host: `github` or `gitlab`. Any other value, such as `bitbucket`, is refused. Required when `host` is set. |
+| `host.cli` | `gh` or `glab` | The command that reaches the host, run directly and never through a shell. |
+| `host.url` | none | The web address of a self-hosted instance, such as `https://gitlab.example.com`. It must not carry a user name or password. |
+
 In the file, a list replaces the default list. Model probabilities are not calibrated, so the thresholds are policy settings, not measurements of safety.
 
 Globs are relative to the repository root. `**` matches across folders, and `*` and `?` match within one folder.
+
+## Host
+
+A command that talks to the code host chooses the host from three sources, and a later one wins:
+
+1. The `origin` remote's URL. A remote on `github.com` is GitHub, and one on `gitlab.com` is GitLab. Any other address, such as a self-hosted instance, cannot be told apart, and the command refuses with the `host` setting to add.
+2. The user's configuration, `~/.config/ptal/config.json` (or `$XDG_CONFIG_HOME/ptal/config.json`). Its `host` applies to every repository, and its `hosts` map, keyed by `owner/name`, applies to one:
+
+   ```json
+   {
+     "host": { "kind": "github" },
+     "hosts": { "team/app": { "kind": "gitlab", "url": "https://gitlab.example.com" } }
+   }
+   ```
+
+3. `host` in the trusted policy, which wins over both.
+
+`kind` decides the host. `cli` and `url` come from the last source that sets them for that kind, so a policy that names only `kind` keeps the user's `cli`.
+
+Before it calls the host, the command checks that the CLI is on the path and signed in. If not, it refuses with the CLI's name and the command that signs in, such as `gh auth login` or `glab auth login`. Commands that do not need the host do not check. `host` has no default, and a run cannot override it, so a policy without it has the same digest as before.
 
 ## Depth
 
@@ -91,6 +115,7 @@ A run can tighten the policy, for example with command-line flags. It can never 
 | `actions.post`, `actions.merge.enabled`                                                                                      | Turn them off                                              |
 | `actions.merge.disqualifying`                                                                                                | Add severities                                             |
 | `actions.merge.rules`                                                                                                        | Nothing. Rules come only from the trusted policy.          |
+| `host`                                                                                                                       | Nothing. The host comes only from the trusted policy.      |
 | `defaultDepth`                                                                                                               | Set it to any depth                                        |
 
 If any override would weaken the policy, the whole set is refused, and the error names each setting.
