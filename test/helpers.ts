@@ -60,12 +60,12 @@ function template(policy: unknown, policyFile: string): { dir: string; head: str
   const key = `${policyFile}:${JSON.stringify(policy)}`;
   const cached = templates.get(key);
   if (cached) return cached;
-  const dir = mkdtempSync(path.join(tmpdir(), 'wf-template-'));
-  const git = gitIn(dir);
+  const directory = mkdtempSync(path.join(tmpdir(), 'wf-template-'));
+  const git = gitIn(directory);
   git('init', '-q', '-b', 'main');
   const write = (file: string, text: string): void => {
-    mkdirSync(path.join(dir, file, '..'), { recursive: true });
-    writeFileSync(path.join(dir, file), text);
+    mkdirSync(path.join(directory, file, '..'), { recursive: true });
+    writeFileSync(path.join(directory, file), text);
   };
   if (policy) write(policyFile, `${JSON.stringify(policy, null, 2)}\n`);
   write('src/a.js', '1\n');
@@ -75,7 +75,7 @@ function template(policy: unknown, policyFile: string): { dir: string; head: str
   write('src/a.js', '2\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'change');
-  const built = { dir, head: git('rev-parse', 'HEAD') };
+  const built = { dir: directory, head: git('rev-parse', 'HEAD') };
   templates.set(key, built);
   return built;
 }
