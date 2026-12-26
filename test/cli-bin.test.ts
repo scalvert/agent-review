@@ -1,20 +1,19 @@
-// The built bin, run as a subprocess the way npm installs it. These tests pin
-// the command line's output and exit codes, so a change to how arguments are
-// parsed cannot change what people and agents see. They need dist/: `npm test`
-// builds first.
+// The command line's output and exit codes, pinned so that a change to how
+// arguments are parsed cannot change what people and agents see. Help and
+// usage errors run the source bin as a process through bintastic. The command
+// flows call main() in process: they run dozens of commands, and each start of
+// a process that strips types costs tens of milliseconds. main() writes the
+// same output either way. `npm run test:package` runs the built bin under both
+// of its names, as npm installs it.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createBintastic, type BintasticProject } from 'bintastic';
 import { localFacts, openReview } from '../src/index.ts';
 import { npmDependencyChanges } from '../src/adapters/npm.ts';
-import { finding, gitRepo } from './helpers.ts';
+import { CLI, STRIP_TYPES, finding, gitRepo, runCli } from './helpers.ts';
 
-const { setupProject, teardownProject, runBin } = createBintastic({
-  importMeta: import.meta,
-  binPath: '../dist/cli/main.js',
-});
+const { setupProject, teardownProject, runBin } = createBintastic({ binPath: CLI });
 
 const K = ['--repo', 'acme/widgets', '--key', '7'];
 const MODEL_A = 'anthropic/opus';
@@ -90,6 +89,7 @@ interface RunOptions {
  */
 async function bin(cliArguments: string[], input?: string): Promise<Ran> {
   const r = await runBin(...cliArguments, {
+    nodeOptions: STRIP_TYPES,
     env: { PTAL_ACTOR: undefined, AGENT_REVIEW_ACTOR: undefined },
     ...(input !== undefined && { input }),
   });
@@ -101,14 +101,25 @@ async function bin(cliArguments: string[], input?: string): Promise<Ran> {
 }
 
 /**
- * Runs a command against the test's repository and state root.
+ * In-process output as the bintastic runs give it. bintastic's runner, execa,
+ * drops a final newline, and the snapshots are taken without one.
+ * @param text The output.
+ * @returns The normalized output, without its final newline.
+ */
+function asBintasticPrints(text: string): string {
+  return normalizeOutput(text.replace(/\n$/, ''));
+}
+
+/**
+ * Runs a command in process against the test's repository and state root,
+ * without the developer's own PTAL_ACTOR or AGENT_REVIEW_ACTOR.
  * @param cliArguments The command and its options.
  * @param options The actor and standard input.
  * @returns The exit code and normalized output.
  */
-function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
+async function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
   const { actor = 'agent:test', input } = options;
-  return bin(
+  const r = runCli(
     [
       ...cliArguments,
       '--state',
@@ -117,8 +128,13 @@ function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
       current.repo.dir,
       ...(actor ? ['--actor', actor] : []),
     ],
-    input
+    { input }
   );
+  return {
+    exitCode: r.status,
+    stdout: asBintasticPrints(r.stdout),
+    stderr: asBintasticPrints(r.stderr),
+  };
 }
 
 /**
@@ -567,39 +583,4 @@ describe('a refused step exits 1 with its reason', () => {
     expect(r.stdout).toBe('');
     expect(r.stderr).toMatchSnapshot();
   });
-});
-
-// The package installs the same program as ptal and, for one release, as
-// agent-review. Each name is linked the way npm links a bin and run through
-// bintastic; each prints what the built bin prints.
-describe('both command names run the same program', () => {
-  const built = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
-  for (const name of ['ptal', 'agent-review']) {
-    test(`${name} runs, and its output is the built bin's`, async () => {
-      useRepo();
-      const start = await run(['review', 'start', ...K, '--head', 'feature']);
-      expect(start.exitCode, start.stderr).toBe(0);
-      const next = ['review', 'next', ...K, '--state', current.state, '--cwd', current.repo.dir];
-      const expected = { help: await bin(['--help']), next: await bin(next) };
-
-      const named = createBintastic({
-        binPath: (project: BintasticProject) => path.join(project.baseDir, 'bin', name),
-      });
-      const project = await named.setupProject();
-      try {
-        mkdirSync(path.join(project.baseDir, 'bin'));
-        symlinkSync(built, path.join(project.baseDir, 'bin', name));
-        const environment = { env: { PTAL_ACTOR: undefined, AGENT_REVIEW_ACTOR: undefined } };
-        const help = await named.runBin('--help', environment);
-        expect(help.exitCode).toBe(0);
-        expect(String(help.stdout)).toBe(expected.help.stdout);
-        const r = await named.runBin(...next, environment);
-        expect(r.exitCode, String(r.stderr)).toBe(0);
-        expect(String(r.stderr)).toBe('');
-        expect(normalizeOutput(String(r.stdout))).toBe(expected.next.stdout);
-      } finally {
-        named.teardownProject();
-      }
-    });
-  }
 });

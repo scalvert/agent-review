@@ -3,7 +3,7 @@
 // never with git work inside and never with the review's history.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -42,7 +42,7 @@ import type {
 import { repoWorkState } from '../src/adapters/git.ts';
 import { pullState } from '../src/adapters/github.ts';
 import { acquire, release } from '../src/core/store/lock.ts';
-import { gitRepo } from './helpers.ts';
+import { gitRepo, runCli } from './helpers.ts';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -640,7 +640,6 @@ test('pullState: merged, closed, open, a branch key, and a failed lookup', () =>
   assert.deepEqual(failed, { state: 'unknown', reason: 'gh api: HTTP 404' });
 });
 
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
 /**
  * Runs the command line against a state root, without the developer's own actor.
  * @param state The state root.
@@ -655,21 +654,13 @@ function cli(
   cliArguments: string[],
   { actor, text = false }: { actor?: string; text?: boolean } = {}
 ) {
-  const environment = { ...process.env };
-  delete environment.PTAL_ACTOR;
-  delete environment.AGENT_REVIEW_ACTOR;
-  const r = spawnSync(
-    'node',
-    [
-      BIN,
-      ...cliArguments,
-      '--state',
-      state,
-      text ? '--text' : '--json',
-      ...(actor ? ['--actor', actor] : []),
-    ],
-    { encoding: 'utf8', env: environment }
-  );
+  const r = runCli([
+    ...cliArguments,
+    '--state',
+    state,
+    text ? '--text' : '--json',
+    ...(actor ? ['--actor', actor] : []),
+  ]);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON the CLI printed
   let json: any = null;
   try {

@@ -3,9 +3,76 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gitAdapter } from '../src/adapters/git.ts';
+import { main } from '../src/cli/run.ts';
 
 const DEFAULT_POLICY = { version: 1 };
+
+/**
+ * The command line's source, for the tests that run it as a process. They run
+ * it, not the build in dist/, so they check the code as it is now without a
+ * build first. `npm run test:package` checks the built bin as npm installs it.
+ */
+export const CLI = fileURLToPath(new URL('../src/cli/main.ts', import.meta.url));
+
+/**
+ * Node options that run a TypeScript file by stripping its types. The flag is
+ * the default from Node 22.18 on; --no-warnings keeps stderr to the program's
+ * own output, which the tests parse.
+ */
+export const STRIP_TYPES = ['--experimental-strip-types', '--no-warnings'];
+
+/**
+ * One command's exit status and what it printed.
+ */
+export interface CliRun {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+/**
+ * Runs the command line in process, with its own environment and standard
+ * input. Each start of a process that strips types costs tens of milliseconds,
+ * and a flow test runs dozens of commands, so the tests that check what a
+ * command does call main() instead. `test/cli-bin.test.ts` runs it as a process.
+ * @param argv The command and its options.
+ * @param options The environment and standard input.
+ * @param options.environment The whole environment the command sees: by default this
+ * process's, without the developer's own PTAL_ACTOR or AGENT_REVIEW_ACTOR.
+ * @param options.input Standard input; empty unless given.
+ * @returns The exit status and what the command wrote to stdout and stderr.
+ */
+export function runCli(
+  argv: string[],
+  {
+    environment = hermeticEnvironment(),
+    input = '',
+  }: { environment?: NodeJS.ProcessEnv; input?: string | undefined } = {}
+): CliRun {
+  let stdout = '';
+  let stderr = '';
+  const status = main(argv, {
+    env: environment,
+    stdout: { write: (text: string) => (stdout += text) },
+    stderr: { write: (text: string) => (stderr += text) },
+    stdin: () => input,
+  });
+  return { status, stdout, stderr };
+}
+
+/**
+ * This process's environment without the developer's own actor, so that a
+ * PTAL_ACTOR or AGENT_REVIEW_ACTOR set in their shell cannot change a test.
+ * @returns A copy of the environment.
+ */
+export function hermeticEnvironment(): NodeJS.ProcessEnv {
+  const environment = { ...process.env };
+  delete environment.PTAL_ACTOR;
+  delete environment.AGENT_REVIEW_ACTOR;
+  return environment;
+}
 
 /**
  * A git repository, helpers to change it, and the feature head.

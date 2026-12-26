@@ -38,12 +38,9 @@ import type {
   ReviewReference,
   StoreError,
 } from '../src/index.ts';
+import { STRIP_TYPES } from './helpers.ts';
 
 const FIXTURE = new URL('fixtures/append.ts', import.meta.url).pathname;
-// Node runs the TypeScript fixture by stripping its types. The flag is the
-// default from Node 22.18 on; --no-warnings keeps stderr to the fixture's own
-// output, which the tests parse.
-const STRIP_TYPES = ['--experimental-strip-types', '--no-warnings'];
 const REF = { repo: 'acme/widgets', key: 'feat/x' };
 const root = (): string => mkdtempSync(path.join(tmpdir(), 'store-'));
 const event = (n: number, actor = 'agent:test'): EventInput => ({

@@ -4,7 +4,6 @@
 // runs a real host CLI: the probe is a fake that answers as gh or glab would.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -29,7 +28,7 @@ import {
 } from '../src/cli/host.ts';
 import { POLICY_INVALID } from '../src/index.ts';
 import type { HostSettings, PolicyError } from '../src/index.ts';
-import { gitRepo, stateRoot } from './helpers.ts';
+import { gitRepo, hermeticEnvironment, runCli, stateRoot } from './helpers.ts';
 
 const TIP = 'a'.repeat(40);
 const USER_PATH = '/home/me/.config/ptal/config.json';
@@ -357,23 +356,13 @@ test('chooseHost reads the remote, the user configuration and the policy at the 
   );
 });
 
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
-
 test('eligibility check --pr refuses before calling a host it cannot choose or reach', () => {
   const repo = gitRepo();
   repo.git('remote', 'add', 'origin', 'git@gitlab.example.com:team/app.git');
   const eligibility = () => {
     // The user's own configuration must not change what this test sees.
-    const environment: Record<string, string | undefined> = {
-      ...process.env,
-      XDG_CONFIG_HOME: temporary(),
-    };
-    delete environment.PTAL_ACTOR;
-    delete environment.AGENT_REVIEW_ACTOR;
-    const r = spawnSync(
-      'node',
+    const r = runCli(
       [
-        BIN,
         'eligibility',
         'check',
         '--repo',
@@ -390,7 +379,7 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
         '--cwd',
         repo.dir,
       ],
-      { encoding: 'utf8', env: environment }
+      { environment: { ...hermeticEnvironment(), XDG_CONFIG_HOME: temporary() } }
     );
     return { status: r.status, error: JSON.parse(r.stderr).error };
   };
