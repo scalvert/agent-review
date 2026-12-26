@@ -4,7 +4,7 @@
 
 - `src/core/` is the harness: policy, workflow, store and decisions. It imports nothing from `src/adapters/` and knows nothing about specific models, agent runtimes or repository hosts. A test enforces this.
 - `src/adapters/` holds git, GitHub, runner and classifier adapters. They depend on the core, never the other way.
-- `src/cli/` is the `agent-review` command, built on commander. `src/index.ts` is the library entry point.
+- `src/cli/` is the `ptal` command (also installed as `agent-review` for one release), built on commander. `src/index.ts` is the library entry point.
 - `test/` holds the Vitest tests. `test/boundaries.test.ts` checks the core's imports, and `test/cli-bin.test.ts` runs the built binary with bintastic.
 - `test/` uses only temporary state directories. Never read or write a real review state directory in a test.
 - `dist/` is the tsup build output. It is generated; do not edit or commit it.
@@ -50,7 +50,6 @@ Releasing is the owner's job. Unless the owner asks for a release:
 - Do not create or push git tags, or create GitHub releases.
 - Do not start a release workflow.
 - Do not bump the version in `package.json` or add a release to `CHANGELOG.md`.
-- Keep `"private": true` in `package.json`.
 
 ## Ask first
 

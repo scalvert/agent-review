@@ -115,8 +115,8 @@ A real executor added later must keep this contract. It must pass the reviewed S
 ## On the command line
 
 ```sh
-agent-review eligibility check --repo acme/widgets --key 9 --pr 9 --text
-agent-review merge dry-run --repo acme/widgets --key 9 --pr 9
+ptal eligibility check --repo acme/widgets --key 9 --pr 9 --text
+ptal merge dry-run --repo acme/widgets --key 9 --pr 9
 ```
 
 With `--pr`, facts come from the code host and the local repository, so fetch the change's head first (`git fetch origin pull/9/head` on GitHub, `git fetch origin merge-requests/9/head` on GitLab). On GitLab, `--pr` takes the merge request's number and `--repo` the project's full path, such as `group/subgroup/app`. The host is chosen from the `origin` remote, the user's configuration and the policy's `host`, as [the policy docs](policy.md#host) describe, and its CLI must be installed and signed in. GitHub on github.com and GitLab, on gitlab.com or a self-hosted instance that `glab` is signed in to, have adapters; GitHub Enterprise is refused with a reason. With `--facts <file>`, they come from a JSON file. `merge dry-run --recheck-facts <file>` uses a second file for the recheck, so you can see what a moved head does.

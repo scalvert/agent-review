@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/scalvert/agent-review/main/schema/policy-v1.schema.json",
+  "$schema": "https://raw.githubusercontent.com/scalvert/ptal/main/schema/policy-v1.schema.json",
   "version": 1,
   "review": {
     "minDepth": "standard",
@@ -13,7 +13,7 @@
     "secondVerifierForBlockers": true
   },
   "escalation": {
-    "paths": ["agent-review.json", "package.json", "package-lock.json"],
+    "paths": ["ptal.json", "package.json", "package-lock.json"],
     "categories": ["policy", "security-sensitive"]
   }
 }
