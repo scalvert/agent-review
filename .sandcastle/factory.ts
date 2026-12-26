@@ -163,13 +163,16 @@ function dependencies(issue: Issue): number[] {
 }
 
 /**
- * The worktree outside Sandcastle's own that has `branch` checked out, if any.
- * Git refuses to check out a branch twice, so Sandcastle cannot run on it.
+ * The worktree, other than the ones Sandcastle keeps for this checkout, that
+ * has `branch` checked out. Git refuses to check out a branch twice, so
+ * Sandcastle cannot run on it. A Sandcastle worktree left in another checkout
+ * of the repository blocks it the same way.
  */
 function checkedOutElsewhere(branch: string): string | undefined {
+  const own = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees") + "/";
   for (const block of git(["worktree", "list", "--porcelain"]).split("\n\n")) {
     const path = /^worktree (.+)$/m.exec(block)?.[1];
-    if (path && block.includes(`\nbranch refs/heads/${branch}`) && !path.includes("/.sandcastle/worktrees/")) {
+    if (path && block.includes(`\nbranch refs/heads/${branch}`) && !path.startsWith(own)) {
       return path;
     }
   }
