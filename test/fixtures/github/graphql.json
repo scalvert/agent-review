@@ -1,0 +1,241 @@
+{
+  "threadsPage1": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "reviewThreads": {
+            "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29yOjE=" },
+            "nodes": [
+              {
+                "id": "PRRT_kwDOAAABc1",
+                "isResolved": false,
+                "isOutdated": false,
+                "path": "src/app.ts",
+                "line": 12,
+                "originalLine": 12,
+                "comments": {
+                  "pageInfo": { "hasNextPage": true, "endCursor": "Y29tbWVudDox" },
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABd1",
+                      "author": { "login": "reviewer" },
+                      "body": "This can be null when the cache is cold.",
+                      "createdAt": "2026-12-01T10:00:00Z",
+                      "url": "https://github.com/acme/widgets/pull/9#discussion_r101"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "PRRT_kwDOAAABc2",
+                "isResolved": true,
+                "isOutdated": false,
+                "path": "README.md",
+                "line": 3,
+                "originalLine": 3,
+                "comments": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": "Y29tbWVudDoy" },
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABd3",
+                      "author": { "login": "reviewer" },
+                      "body": "Typo.",
+                      "createdAt": "2026-12-01T10:05:00Z",
+                      "url": "https://github.com/acme/widgets/pull/9#discussion_r103"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "threadComments": {
+    "data": {
+      "node": {
+        "comments": {
+          "pageInfo": { "hasNextPage": false, "endCursor": "Y29tbWVudDoz" },
+          "nodes": [
+            {
+              "id": "PRRC_kwDOAAABd2",
+              "author": { "login": "author" },
+              "body": "Good catch, fixing.",
+              "createdAt": "2026-12-01T11:00:00Z",
+              "url": "https://github.com/acme/widgets/pull/9#discussion_r102"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "threadsPage2": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "reviewThreads": {
+            "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjI=" },
+            "nodes": [
+              {
+                "id": "PRRT_kwDOAAABc3",
+                "isResolved": false,
+                "isOutdated": true,
+                "path": "src/old.ts",
+                "line": null,
+                "originalLine": 7,
+                "comments": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": "Y29tbWVudDo0" },
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABd4",
+                      "author": null,
+                      "body": "Is this still used?",
+                      "createdAt": "2026-12-02T09:00:00Z",
+                      "url": "https://github.com/acme/widgets/pull/9#discussion_r104"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "reply": {
+    "data": {
+      "addPullRequestReviewThreadReply": {
+        "comment": {
+          "id": "PRRC_kwDOAAABd5",
+          "url": "https://github.com/acme/widgets/pull/9#discussion_r105"
+        }
+      }
+    }
+  },
+  "resolve": {
+    "data": { "resolveReviewThread": { "thread": { "id": "PRRT_kwDOAAABc1", "isResolved": true } } }
+  },
+  "resolveNotResolved": {
+    "data": {
+      "resolveReviewThread": { "thread": { "id": "PRRT_kwDOAAABc1", "isResolved": false } }
+    }
+  },
+  "pullRequest": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "id": "PR_kwDOAAABa9",
+          "headRefOid": "cccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    }
+  },
+  "submitReview": {
+    "data": {
+      "addPullRequestReview": {
+        "pullRequestReview": {
+          "id": "PRR_kwDOAAABe1",
+          "url": "https://github.com/acme/widgets/pull/9#pullrequestreview-201",
+          "comments": {
+            "nodes": [
+              {
+                "id": "PRRC_kwDOAAABd7",
+                "path": "src/app.ts",
+                "body": "The retry loop never stops when the server keeps failing."
+              },
+              {
+                "id": "PRRC_kwDOAAABd6",
+                "path": "src/app.ts",
+                "body": "This reads the config before it is loaded."
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "threadsAfterReview": {
+    "data": {
+      "repository": {
+        "pullRequest": {
+          "reviewThreads": {
+            "pageInfo": { "hasNextPage": false, "endCursor": "Y3Vyc29yOjM=" },
+            "nodes": [
+              {
+                "id": "PRRT_kwDOAAABc6",
+                "isResolved": false,
+                "isOutdated": false,
+                "path": "src/app.ts",
+                "line": 20,
+                "originalLine": 20,
+                "comments": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": "Y29tbWVudDo2" },
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABd6",
+                      "author": { "login": "agent-bot" },
+                      "body": "This reads the config before it is loaded.",
+                      "createdAt": "2026-12-03T09:00:00Z",
+                      "url": "https://github.com/acme/widgets/pull/9#discussion_r106"
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "PRRT_kwDOAAABc7",
+                "isResolved": false,
+                "isOutdated": false,
+                "path": "src/app.ts",
+                "line": 41,
+                "originalLine": 41,
+                "comments": {
+                  "pageInfo": { "hasNextPage": false, "endCursor": "Y29tbWVudDo3" },
+                  "nodes": [
+                    {
+                      "id": "PRRC_kwDOAAABd7",
+                      "author": { "login": "agent-bot" },
+                      "body": "The retry loop never stops when the server keeps failing.",
+                      "createdAt": "2026-12-03T09:00:00Z",
+                      "url": "https://github.com/acme/widgets/pull/9#discussion_r107"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "notFound": {
+    "data": { "repository": { "pullRequest": null } },
+    "errors": [
+      {
+        "type": "NOT_FOUND",
+        "path": ["repository", "pullRequest"],
+        "message": "Could not resolve to a PullRequest with the number of 404."
+      }
+    ]
+  },
+  "noSuchThread": {
+    "data": null,
+    "errors": [
+      {
+        "type": "NOT_FOUND",
+        "path": ["resolveReviewThread"],
+        "message": "Could not resolve to a node with the global id of 'PRRT_missing'"
+      }
+    ]
+  },
+  "staleCommit": {
+    "data": { "addPullRequestReview": null },
+    "errors": [
+      {
+        "type": "UNPROCESSABLE",
+        "path": ["addPullRequestReview"],
+        "message": "commit_id is not part of the pull request"
+      }
+    ]
+  }
+}

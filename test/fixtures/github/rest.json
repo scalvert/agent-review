@@ -1,0 +1,62 @@
+{
+  "repos/acme/widgets/pulls/1": {
+    "number": 1,
+    "state": "closed",
+    "merged_at": "2026-11-30T12:00:00Z",
+    "head": { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "base": { "ref": "main" }
+  },
+  "repos/acme/widgets/pulls/2": {
+    "number": 2,
+    "state": "closed",
+    "merged_at": null,
+    "head": { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+    "base": { "ref": "main" }
+  },
+  "repos/acme/widgets/pulls/9": {
+    "number": 9,
+    "state": "open",
+    "merged_at": null,
+    "mergeable_state": "blocked",
+    "user": { "login": "author", "type": "User" },
+    "head": { "sha": "cccccccccccccccccccccccccccccccccccccccc" },
+    "base": { "ref": "main" }
+  },
+  "repos/acme/widgets/pulls/9/commits": [
+    {
+      "sha": "cccccccccccccccccccccccccccccccccccccccc",
+      "commit": { "verification": { "verified": true, "reason": "valid" } },
+      "author": { "login": "author" },
+      "committer": { "login": "web-flow" }
+    }
+  ],
+  "repos/acme/widgets/pulls/9/files": [{ "filename": "src/app.ts" }],
+  "repos/acme/widgets/commits/cccccccccccccccccccccccccccccccccccccccc/check-runs": {
+    "check_runs": [
+      {
+        "name": "test",
+        "head_sha": "cccccccccccccccccccccccccccccccccccccccc",
+        "status": "completed",
+        "conclusion": "failure"
+      }
+    ]
+  },
+  "repos/acme/widgets/commits/cccccccccccccccccccccccccccccccccccccccc/status": {
+    "statuses": []
+  },
+  "repos/acme/widgets/branches/main/protection": {
+    "required_status_checks": { "contexts": ["test"], "checks": [] },
+    "required_pull_request_reviews": { "required_approving_review_count": 1 }
+  },
+  "repos/acme/widgets/pulls/9/reviews": [
+    {
+      "user": { "login": "reviewer" },
+      "state": "APPROVED",
+      "commit_id": "cccccccccccccccccccccccccccccccccccccccc"
+    }
+  ],
+  "repos/acme/widgets/collaborators/reviewer/permission": { "permission": "write" },
+  "repos/acme/widgets/branches/main": {
+    "commit": { "sha": "1111111111111111111111111111111111111111" }
+  }
+}

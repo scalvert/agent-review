@@ -28,6 +28,8 @@ export default [
       // for "no value". Changing those shapes needs the owner's approval
       // (AGENTS.md, "Ask first"), so null stays.
       'unicorn/no-null': 'off',
+      // ChangeRef is the host adapter type's name in the OpenSpec design.
+      'unicorn/name-replacements': ['error', { allowList: { ChangeRef: true } }],
     },
   },
   {

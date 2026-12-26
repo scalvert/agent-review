@@ -53,7 +53,7 @@ import { cliStateRoot } from './state-root.ts';
 // reviews.
 export { cliStateRoot } from './state-root.ts';
 
-import { githubFacts, pullState } from '../adapters/github.ts';
+import { githubAdapter } from '../adapters/github.ts';
 import { npmDependencyChanges } from '../adapters/npm.ts';
 import {
   activeRound,
@@ -642,7 +642,10 @@ function wholeNumber(name: string, s: string, what = 'days'): number {
 function gcPlan(o: Options, h: Helpers): GcPlan {
   const idleDays =
     o['idle-days'] == null ? DEFAULT_IDLE_DAYS : wholeNumber('idle-days', o['idle-days']);
-  const hostState = o.offline ? () => null : (reference: ReviewId) => pullState(reference);
+  const host = githubAdapter();
+  const hostState = o.offline
+    ? () => null
+    : (reference: ReviewId) => host.changeState({ repo: reference.repo, key: reference.key });
   return planGc(h.root(), { idleDays, repo: o.repo ?? null, hostState, checkRepo: repoWorkState });
 }
 const numbers = (o: Options, name: ValueOption): number[] =>
@@ -972,7 +975,7 @@ function runCommand(
         if (file) return { ...(readJson(file) as EligibilityFacts), source: 'file' };
         if (!o.pr)
           throw new UsageError('give --pr <number> to read facts from GitHub, or --facts <file>');
-        const host = githubFacts({ repo: need(o, 'repo'), number: o.pr });
+        const host = githubAdapter().eligibilityFacts({ repo: need(o, 'repo'), key: o.pr });
         const round = activeRound(h.review().read());
         if (!round)
           return { ...host, mergeBase: null, policyDigest: null, dependencyChanges: null };
