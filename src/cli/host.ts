@@ -18,6 +18,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { githubAdapter } from '../adapters/github.ts';
+import { gitlabAdapter } from '../adapters/gitlab.ts';
 import type { HostAdapter, HostKind } from '../adapters/host.ts';
 import { POLICY_FILE, type HostSettings } from '../core/policy/defaults.ts';
 import type { PolicyProblem } from '../core/policy/load.ts';
@@ -316,11 +317,11 @@ export function checkHostCli(host: ResolvedHost, probe: Probe = spawnProbe): voi
  * @returns The adapter.
  */
 export function hostAdapterFor(host: ResolvedHost, probe: Probe = spawnProbe): HostAdapter {
-  if (host.kind === 'gitlab')
-    throw new HostError(
-      HOST_UNSUPPORTED,
-      `GitLab, chosen by ${host.source}, has no adapter in this version yet`
-    );
+  if (host.kind === 'gitlab') {
+    checkHostCli(host, probe);
+    // glab reaches a self-hosted instance it is signed in to by its host name.
+    return gitlabAdapter({ cli: host.cli, hostname: host.url ? hostnameOf(host) : null });
+  }
   if (host.url && hostnameOf(host) !== DEFAULT_HOSTNAME.github)
     throw new HostError(
       HOST_UNSUPPORTED,

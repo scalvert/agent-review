@@ -1,6 +1,6 @@
 // Short text output for people. Agents get JSON; a person at a terminal gets
 // a few lines: where the review is, what happens next, and what needs them.
-import type { Eligibility } from '../core/decide/eligibility.ts';
+import { type Eligibility, isFetchedSource } from '../core/decide/eligibility.ts';
 import type { InboxItem, Next, NextAction } from '../core/workflow/next.ts';
 import type { GcItem, GcPlan, GcResult, WorkdirAssessment } from '../core/workflow/workdirs.ts';
 
@@ -131,8 +131,9 @@ export function renderEligibility(eligibility: Eligibility): string {
   // Name the rule only when it decided the outcome, so a blocked result does
   // not read as if the rule blocked it.
   const { provenance, outcome } = eligibility;
-  const from =
-    provenance.factsSource === 'github' ? '' : `; simulated from ${provenance.factsSource} facts`;
+  const from = isFetchedSource(provenance.factsSource)
+    ? ''
+    : `; simulated from ${provenance.factsSource} facts`;
   const lines = [
     `${outcome}${outcome === 'eligible' && provenance.rule ? ` (rule ${provenance.rule})` : ''}${from}`,
   ];

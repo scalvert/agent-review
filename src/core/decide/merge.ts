@@ -10,7 +10,12 @@
 // The harness ships only a dry-run executor. Nothing in this repository
 // performs a merge.
 import { WorkflowError, REFUSED, type Reason } from '../workflow/errors.ts';
-import { ELIGIBLE, type Eligibility, type EligibilityProvenance } from './eligibility.ts';
+import {
+  ELIGIBLE,
+  type Eligibility,
+  type EligibilityProvenance,
+  isFetchedSource,
+} from './eligibility.ts';
 
 /**
  * The pull request an executor merges, and the exact head it must merge.
@@ -132,7 +137,7 @@ export function prepareMerge({
   }
   // Facts the harness did not fetch itself make this a simulation, and the
   // result says so.
-  const isSimulated = fresh.provenance.factsSource !== 'github';
+  const isSimulated = !isFetchedSource(fresh.provenance.factsSource);
   return {
     executor: executor.name,
     simulated: isSimulated,

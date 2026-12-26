@@ -147,3 +147,40 @@ export interface HostAdapter {
  * pass a fake that replays recorded responses.
  */
 export type HostRunner = (cliArguments: string[], input?: string) => string;
+
+/**
+ * Checks a review draft before anything reaches the host, and throws with
+ * the reason when it cannot be submitted.
+ * @param review The draft.
+ * @param host The host's name, for messages, such as GitHub.
+ * @param maxComments The most line comments one review may hold.
+ */
+export function checkReviewDraft(review: ReviewDraft, host: string, maxComments = Infinity): void {
+  const bad = (why: string): never => {
+    throw new Error(`${host}: the review cannot be submitted: ${why}`);
+  };
+  if (!/^[0-9a-f]{40}$/.test(String(review?.commitId))) bad('commitId must be a full commit SHA');
+  if (typeof review.body !== 'string') bad('body must be text');
+  if (!Array.isArray(review.comments)) bad('comments must be a list');
+  if (!review.body.trim() && review.comments.length === 0)
+    bad('it has neither a body nor a line comment');
+  if (review.comments.length > maxComments)
+    bad(
+      `it has ${review.comments.length} line comments, and one review holds at most ${maxComments}`
+    );
+  const references = new Set<string>();
+  for (const c of review.comments) {
+    const where = `comment ${JSON.stringify(c.ref)}`;
+    if (typeof c.ref !== 'string' || !c.ref) bad('every line comment needs a ref');
+    if (references.has(c.ref)) bad(`${where} appears twice`);
+    references.add(c.ref);
+    if (typeof c.path !== 'string' || !c.path) bad(`${where} has no path`);
+    if (!Number.isSafeInteger(c.line) || c.line < 1) bad(`${where} has no line`);
+    if (
+      c.startLine !== undefined &&
+      (!Number.isSafeInteger(c.startLine) || c.startLine < 1 || c.startLine >= c.line)
+    )
+      bad(`${where} starts at line ${c.startLine}, which is not before line ${c.line}`);
+    if (typeof c.body !== 'string' || !c.body.trim()) bad(`${where} has no text`);
+  }
+}

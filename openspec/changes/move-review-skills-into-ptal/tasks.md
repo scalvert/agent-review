@@ -22,8 +22,8 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 4. GitLab adapter
 
-- [ ] 4.1 Implement `changeState` and `eligibilityFacts` for GitLab through `glab api`, mapping pipelines to check results and approval rules to required approvals, and document the mapping in docs/eligibility.md. Verify: the contract suite passes for these calls with recorded GitLab responses.
-- [ ] 4.2 Implement `listThreads`, `reply`, `resolve` and `submitReview` for GitLab discussions. Verify: the full contract suite passes for GitLab.
+- [x] 4.1 Implement `changeState` and `eligibilityFacts` for GitLab through `glab api`, mapping pipelines to check results and approval rules to required approvals, and document the mapping in docs/eligibility.md. Verify: the contract suite passes for these calls with recorded GitLab responses.
+- [x] 4.2 Implement `listThreads`, `reply`, `resolve` and `submitReview` for GitLab discussions. Verify: the full contract suite passes for GitLab.
 
 ## 5. Posting and threads commands
 
