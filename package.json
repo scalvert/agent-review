@@ -67,7 +67,7 @@
     "bintastic": "^4.2.1",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
-    "eslint-plugin-jsdoc": "^64.5.4",
+    "eslint-plugin-jsdoc": "^65.9.0",
     "eslint-plugin-unicorn": "^73.0.0",
     "globals": "^17.15.1",
     "prettier": "^3.10.3",
