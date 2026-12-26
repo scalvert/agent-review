@@ -104,12 +104,17 @@ export function copyLegacyState(
   to: string,
   {
     copy = (source: string, destination: string) => {
-      cpSync(source, destination, {
-        recursive: true,
-        preserveTimestamps: true,
-        errorOnExist: true,
-        force: false,
-      });
+      // Copy entry by entry: from Node 24, cpSync with errorOnExist refuses a
+      // destination directory that already exists, even an empty one, and the
+      // temporary directory always exists. Each entry's target does not.
+      for (const entry of readdirSync(source)) {
+        cpSync(path.join(source, entry), path.join(destination, entry), {
+          recursive: true,
+          preserveTimestamps: true,
+          errorOnExist: true,
+          force: false,
+        });
+      }
     },
     now = () => new Date(),
   }: {
