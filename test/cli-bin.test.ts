@@ -1,14 +1,17 @@
-// The command line, run as a subprocess from its source. These tests pin its
-// output and exit codes, so a change to how arguments are parsed cannot change
-// what people and agents see. `npm run test:package` runs the built bin under
-// both of its names, as npm installs it.
+// The command line's output and exit codes, pinned so that a change to how
+// arguments are parsed cannot change what people and agents see. Help and
+// usage errors run the source bin as a process through bintastic. The command
+// flows call main() in process: they run dozens of commands, and each start of
+// a process that strips types costs tens of milliseconds. main() writes the
+// same output either way. `npm run test:package` runs the built bin under both
+// of its names, as npm installs it.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createBintastic, type BintasticProject } from 'bintastic';
 import { localFacts, openReview } from '../src/index.ts';
 import { npmDependencyChanges } from '../src/adapters/npm.ts';
-import { CLI, STRIP_TYPES, finding, gitRepo } from './helpers.ts';
+import { CLI, STRIP_TYPES, finding, gitRepo, runCli } from './helpers.ts';
 
 const { setupProject, teardownProject, runBin } = createBintastic({ binPath: CLI });
 
@@ -98,14 +101,25 @@ async function bin(cliArguments: string[], input?: string): Promise<Ran> {
 }
 
 /**
- * Runs a command against the test's repository and state root.
+ * In-process output as the bintastic runs give it. bintastic's runner, execa,
+ * drops a final newline, and the snapshots are taken without one.
+ * @param text The output.
+ * @returns The normalized output, without its final newline.
+ */
+function asBintasticPrints(text: string): string {
+  return normalizeOutput(text.replace(/\n$/, ''));
+}
+
+/**
+ * Runs a command in process against the test's repository and state root,
+ * without the developer's own PTAL_ACTOR or AGENT_REVIEW_ACTOR.
  * @param cliArguments The command and its options.
  * @param options The actor and standard input.
  * @returns The exit code and normalized output.
  */
-function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
+async function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
   const { actor = 'agent:test', input } = options;
-  return bin(
+  const r = runCli(
     [
       ...cliArguments,
       '--state',
@@ -114,8 +128,13 @@ function run(cliArguments: string[], options: RunOptions = {}): Promise<Ran> {
       current.repo.dir,
       ...(actor ? ['--actor', actor] : []),
     ],
-    input
+    { input }
   );
+  return {
+    exitCode: r.status,
+    stdout: asBintasticPrints(r.stdout),
+    stderr: asBintasticPrints(r.stderr),
+  };
 }
 
 /**
