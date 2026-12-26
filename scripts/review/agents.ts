@@ -1,5 +1,5 @@
 import { claudeCode, codex, type AgentProvider } from '@ai-hero/sandcastle';
-import { defaultFamily } from '../../src/index.mjs';
+import { defaultFamily } from '../../src/index.ts';
 
 /**
  * The agents a review runs: Claude Code and Codex, two model families, so the

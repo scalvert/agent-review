@@ -6,9 +6,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createBintastic, type BintasticProject } from 'bintastic';
-import { localFacts, openReview } from '../src/index.mjs';
-import { npmDependencyChanges } from '../src/adapters/npm.mjs';
-import { finding, gitRepo } from './helpers.mjs';
+import { localFacts, openReview } from '../src/index.ts';
+import { npmDependencyChanges } from '../src/adapters/npm.ts';
+import { finding, gitRepo } from './helpers.ts';
 
 const { setupProject, teardownProject, runBin } = createBintastic({
   importMeta: import.meta,
@@ -457,6 +457,7 @@ describe('each command', () => {
     await ok(['review', 'report', ...K]);
 
     const round = openReview(current.state, { repo: 'acme/widgets', key: '7' }).read().rounds[1];
+    if (round === undefined) throw new Error('round 1 is missing');
     const local = localFacts({ git: repo.adapter, round, targetRef: 'main', head });
     const bot = 'dependabot[bot]';
     const factsFile = path.join(current.project.baseDir, 'facts.json');
