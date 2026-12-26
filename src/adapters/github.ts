@@ -10,6 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import type { CheckRunFact, CommitFact } from '../core/decide/eligibility.ts';
 import { processOutput } from './git.ts';
+import { checkReviewDraft } from './host.ts';
 import type {
   ChangeRef,
   ChangeState,
@@ -457,45 +458,6 @@ function listThreads(gh: HostRunner, change: ChangeRef): Thread[] {
 }
 
 /**
- * Refuses a review draft with the reason.
- * @param why What is wrong with it.
- */
-function bad(why: string): never {
-  throw new Error(`GitHub: the review cannot be submitted: ${why}`);
-}
-
-/**
- * Checks a review draft before anything reaches GitHub.
- * @param review The draft.
- */
-function checkDraft(review: ReviewDraft): void {
-  if (!/^[0-9a-f]{40}$/.test(String(review?.commitId))) bad('commitId must be a full commit SHA');
-  if (typeof review.body !== 'string') bad('body must be text');
-  if (!Array.isArray(review.comments)) bad('comments must be a list');
-  if (!review.body.trim() && review.comments.length === 0)
-    bad('it has neither a body nor a line comment');
-  if (review.comments.length > MAX_REVIEW_COMMENTS)
-    bad(
-      `it has ${review.comments.length} line comments, and one review holds at most ${MAX_REVIEW_COMMENTS}`
-    );
-  const references = new Set<string>();
-  for (const c of review.comments) {
-    const where = `comment ${JSON.stringify(c.ref)}`;
-    if (typeof c.ref !== 'string' || !c.ref) bad('every line comment needs a ref');
-    if (references.has(c.ref)) bad(`${where} appears twice`);
-    references.add(c.ref);
-    if (typeof c.path !== 'string' || !c.path) bad(`${where} has no path`);
-    if (!Number.isSafeInteger(c.line) || c.line < 1) bad(`${where} has no line`);
-    if (
-      c.startLine !== undefined &&
-      (!Number.isSafeInteger(c.startLine) || c.startLine < 1 || c.startLine >= c.line)
-    )
-      bad(`${where} starts at line ${c.startLine}, which is not before line ${c.line}`);
-    if (typeof c.body !== 'string' || !c.body.trim()) bad(`${where} has no text`);
-  }
-}
-
-/**
  * Submits one comment-only review and finds the thread each line comment opened.
  * @param gh Runs gh.
  * @param change Thepull request.
@@ -504,7 +466,7 @@ function checkDraft(review: ReviewDraft): void {
  */
 function submitReview(gh: HostRunner, change: ChangeRef, review: ReviewDraft): SubmittedReview {
   const { owner, name, number } = pullRequestOf(change);
-  checkDraft(review);
+  checkReviewDraft(review, 'GitHub', MAX_REVIEW_COMMENTS);
   const pr = pullRequestNode(graphql(gh, PULL_REQUEST_QUERY, { owner, name, number }), change);
   if (pr.headRefOid !== review.commitId)
     throw new Error(
