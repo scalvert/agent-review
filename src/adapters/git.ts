@@ -103,6 +103,41 @@ export interface LocalGit extends GitAdapter {
    * @returns The URL, or null when there is no such remote.
    */
   remoteUrl(remote?: string): string | null;
+  /**
+   * The lines each file adds or changes between two commits, by their
+   * number in the newer file. A deleted file has none.
+   * @param base The commit before.
+   * @param head The commit after.
+   * @returns The changed lines, by path.
+   */
+  changedLines(base: string, head: string): Map<string, Set<number>>;
+}
+
+/**
+ * The lines a unified diff with no context adds, by path in the newer file.
+ * @param diff The output of git diff -U0.
+ * @returns The added lines, by path.
+ */
+export function addedLines(diff: string): Map<string, Set<number>> {
+  const lines = new Map<string, Set<number>>();
+  let current: Set<number> | null = null;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('+++ ')) {
+      // git writes "+++ b/<path>", or /dev/null for a deleted file. With
+      // core.quotePath off, a path is written as it is.
+      const target = line.slice(4);
+      current = target.startsWith('b/') ? new Set() : null;
+      if (current) lines.set(target.slice(2), current);
+      continue;
+    }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk && current) {
+      const start = Number(hunk[1]);
+      const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      for (let n = start; n < start + count; n += 1) current.add(n);
+    }
+  }
+  return lines;
 }
 
 /**
@@ -168,6 +203,21 @@ export function gitAdapter(cwd: string): LocalGit {
       return text(['diff', '--name-only', '--no-renames', '-z', base, head])
         .split('\0')
         .filter(Boolean);
+    },
+    changedLines(base, head) {
+      return addedLines(
+        text([
+          '-c',
+          'core.quotePath=false',
+          'diff',
+          '-U0',
+          '--no-color',
+          '--no-ext-diff',
+          '--no-renames',
+          base,
+          head,
+        ])
+      );
     },
   };
 }

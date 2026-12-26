@@ -228,6 +228,41 @@ describe('help and usage', () => {
     });
   });
 
+  test('review post and the threads commands name their options', async () => {
+    expect(await bin(['review', 'post', '--help'])).toEqual({
+      exitCode: 0,
+      stdout: [
+        "agent-review review post: Post the report to the host once, as one comment-only review with a comment on each finding's line. Needs actions.post in the trusted policy.",
+        'Options: --target',
+      ].join('\n'),
+      stderr: '',
+    });
+    expect(await bin(['threads', 'list', '--help'])).toEqual({
+      exitCode: 0,
+      stdout: [
+        'agent-review threads list: The unresolved review threads on the pull request or merge request --key.',
+        'Options: --target',
+      ].join('\n'),
+      stderr: '',
+    });
+    expect(await bin(['threads', 'reply', '--help'])).toEqual({
+      exitCode: 0,
+      stdout: [
+        'agent-review threads reply: Reply to a review thread with the text in --body-file, or - for stdin. Needs actions.post in the trusted policy.',
+        'Options: --thread --body-file --expect-comments --target',
+      ].join('\n'),
+      stderr: '',
+    });
+    expect(await bin(['threads', 'resolve', '-h'])).toEqual({
+      exitCode: 0,
+      stdout: [
+        'agent-review threads resolve: Resolve a review thread. Needs actions.post in the trusted policy.',
+        'Options: --thread --expect-comments --target',
+      ].join('\n'),
+      stderr: '',
+    });
+  });
+
   test('an unknown command, or a group without its command, is a usage error', async () => {
     const usage = await bin(['--help']);
     for (const cliArguments of [['nonsense'], ['review'], ['review', 'bogus'], ['--json']]) {

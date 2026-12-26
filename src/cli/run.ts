@@ -56,6 +56,16 @@ export { cliStateRoot } from './state-root.ts';
 import { githubAdapter } from '../adapters/github.ts';
 import type { HostAdapter } from '../adapters/host.ts';
 import { chooseHost, hostAdapterFor } from './host.ts';
+import {
+  checkPostAllowed,
+  checkThread,
+  openThreads,
+  postReview,
+  renderPost,
+  renderThreads,
+  type PostResult,
+} from './post.ts';
+import type { Thread } from '../adapters/host.ts';
 import { npmDependencyChanges } from '../adapters/npm.ts';
 import {
   activeRound,
@@ -134,6 +144,8 @@ interface Options {
   offline?: boolean;
   apply?: boolean;
   file?: string;
+  'body-file'?: string;
+  'expect-comments'?: string;
 }
 
 /**
@@ -174,6 +186,7 @@ interface Helpers {
   review: () => Review;
   facts: (file: string | undefined) => EligibilityFacts;
   host: (target: string) => HostAdapter;
+  text: (path: string) => string;
 }
 
 /**
@@ -203,6 +216,15 @@ export interface CliIo {
   env?: Record<string, string | undefined> | undefined;
   stdout?: Output | undefined;
   stderr?: Output | undefined;
+  /**
+   * Chooses the host adapter for a target branch, in place of the real
+   * host. Tests pass one that replays recorded responses.
+   */
+  host?: ((target: string) => HostAdapter) | undefined;
+  /**
+   * Reads standard input, for a file named -. Tests pass their own.
+   */
+  stdin?: (() => string) | undefined;
 }
 
 // An error's message, for one that may not be an Error.
@@ -414,6 +436,79 @@ const COMMANDS: Record<string, CommandSpec> = {
         actor: h.actor(),
         opId: o['op-id'],
       }),
+  },
+  'review post': {
+    summary:
+      "Post the report to the host once, as one comment-only review with a comment on each finding's line. Needs actions.post in the trusted policy.",
+    options: { target: { type: 'string' } },
+    run: (o, h) =>
+      postReview({
+        review: h.review(),
+        git: h.git,
+        target: () => h.target(o.target),
+        change: { repo: need(o, 'repo'), key: need(o, 'key') },
+        host: () => h.host(h.target(o.target)),
+        actor: h.actor(),
+        opId: o['op-id'],
+      }),
+  },
+  'threads list': {
+    summary: 'The unresolved review threads on the pull request or merge request --key.',
+    options: { target: { type: 'string' } },
+    readOnly: true,
+    noRef: true,
+    run: (o, h) => {
+      const change = { repo: need(o, 'repo'), key: need(o, 'key') };
+      return openThreads(h.host(h.target(o.target)), change);
+    },
+  },
+  'threads reply': {
+    summary:
+      'Reply to a review thread with the text in --body-file, or - for stdin. Needs actions.post in the trusted policy.',
+    // The text comes from a file or stdin, never from a shell string.
+    options: {
+      thread: { type: 'string' },
+      'body-file': { type: 'string' },
+      'expect-comments': { type: 'string' },
+      target: { type: 'string' },
+    },
+    noRef: true,
+    run: (o, h) => {
+      const change = { repo: need(o, 'repo'), key: need(o, 'key') };
+      const thread = need(o, 'thread');
+      const expected = expectComments(o);
+      const file = need(o, 'body-file');
+      const actor = h.actor();
+      const body = h.text(file).trim();
+      if (!body) throw new UsageError(`${file}: the reply is empty`);
+      const target = h.target(o.target);
+      checkPostAllowed(h.git(), target, 'the reply');
+      const host = h.host(target);
+      checkThread(host, change, thread, expected, 'the reply');
+      host.reply(change, thread, body);
+      return { replied: true, thread, actor };
+    },
+  },
+  'threads resolve': {
+    summary: 'Resolve a review thread. Needs actions.post in the trusted policy.',
+    options: {
+      thread: { type: 'string' },
+      'expect-comments': { type: 'string' },
+      target: { type: 'string' },
+    },
+    noRef: true,
+    run: (o, h) => {
+      const change = { repo: need(o, 'repo'), key: need(o, 'key') };
+      const thread = need(o, 'thread');
+      const expected = expectComments(o);
+      const actor = h.actor();
+      const target = h.target(o.target);
+      checkPostAllowed(h.git(), target, 'the resolution');
+      const host = h.host(target);
+      checkThread(host, change, thread, expected, 'the resolution');
+      host.resolve(change, thread);
+      return { resolved: true, thread, actor };
+    },
   },
   'eligibility check': {
     summary:
@@ -651,6 +746,19 @@ function gcPlan(o: Options, h: Helpers): GcPlan {
     : (reference: ReviewId) => host.changeState({ repo: reference.repo, key: reference.key });
   return planGc(h.root(), { idleDays, repo: o.repo ?? null, hostState, checkRepo: repoWorkState });
 }
+/**
+ * The number of comments --expect-comments says a thread has, if given.
+ * @param o The parsed options.
+ * @returns The number, or null when it is not given.
+ */
+function expectComments(o: Options): number | null {
+  const value = o['expect-comments'];
+  if (value == null) return null;
+  if (/^[1-9][0-9]*$/.test(value)) return Number(value);
+  throw new UsageError(
+    `--expect-comments takes the number of comments the thread had when read, from 1, got ${JSON.stringify(value)}`
+  );
+}
 const numbers = (o: Options, name: ValueOption): number[] =>
   list(need(o, name)).map((s) => toNumber(name, s));
 
@@ -658,10 +766,12 @@ const numbers = (o: Options, name: ValueOption): number[] =>
 /**
  * Reads a text file the caller named, or stdin for -.
  * @param path The file, or - for stdin.
+ * @param stdin Reads stdin, in place of the process's own.
  * @returns Its text.
  */
-function readText(path: string): string {
+function readText(path: string, stdin?: () => string): string {
   try {
+    if (path === '-' && stdin) return stdin();
     return readFileSync(path === '-' ? 0 : path, 'utf8');
   } catch (error) {
     throw new UsageError(`${path}: cannot read (${String(errorCode(error) ?? messageOf(error))})`);
@@ -920,13 +1030,21 @@ export function main(argv: readonly unknown[], io: CliIo = {}): number {
  * @param io.env The environment variables.
  * @param io.stdout Where output goes.
  * @param io.stderr Where errors go.
+ * @param io.host Chooses the host adapter, in place of the real host.
+ * @param io.stdin Reads standard input, in place of the process's own.
  * @returns The exit code.
  */
 function runCommand(
   name: string,
   command: CommandSpec,
   o: Options,
-  { env: environment = process.env, stdout = process.stdout, stderr = process.stderr }: CliIo
+  {
+    env: environment = process.env,
+    stdout = process.stdout,
+    stderr = process.stderr,
+    host: hostFor,
+    stdin,
+  }: CliIo
 ): number {
   let isTextOut = false;
   try {
@@ -1016,9 +1134,12 @@ function runCommand(
       // the trusted policy at the target. Only a command that calls the
       // host chooses one, so the others run without its CLI.
       host: (target) =>
-        hostAdapterFor(
-          chooseHost({ git: h.git(), targetRef: target, repo: o.repo ?? null, environment })
-        ),
+        hostFor
+          ? hostFor(target)
+          : hostAdapterFor(
+              chooseHost({ git: h.git(), targetRef: target, repo: o.repo ?? null, environment })
+            ),
+      text: (file) => readText(file, stdin),
     };
     if (o.json && o.text) throw new UsageError('use --json or --text, not both');
     isTextOut = o.text || (!o.json && Boolean(stdout.isTTY));
@@ -1095,6 +1216,18 @@ function renderText(name: string, out: unknown): string {
     }
     case 'workdirs': {
       return renderWorkdirs(out as GcPlan);
+    }
+    case 'review post': {
+      return renderPost(out as PostResult);
+    }
+    case 'threads list': {
+      return renderThreads(out as Thread[]);
+    }
+    case 'threads reply': {
+      return `replied to ${(out as { thread: string }).thread}`;
+    }
+    case 'threads resolve': {
+      return `resolved ${(out as { thread: string }).thread}`;
     }
     case 'review workdir': {
       const w = out as Workdir | { released: boolean; lease: string };

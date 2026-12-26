@@ -1223,6 +1223,10 @@ Commands:
   review dispose     Record what became of a reported finding, by finding number. A needs-judgment finding is a person's call.
   review link        Record the host's review thread that carries a finding, such as a pull request comment, by finding number.
   review classify    Classify the change as a whole, such as deps-patch or feature. Evidence for the merge policy, never permission.
+  review post        Post the report to the host once, as one comment-only review with a comment on each finding's line. Needs actions.post in the trusted policy.
+  threads list       The unresolved review threads on the pull request or merge request --key.
+  threads reply      Reply to a review thread with the text in --body-file, or - for stdin. Needs actions.post in the trusted policy.
+  threads resolve    Resolve a review thread. Needs actions.post in the trusted policy.
   eligibility check  Decide whether the reviewed change may merge under the policy: eligible, blocked or escalate, with every reason. Never merges.
   merge dry-run      Decide eligibility, recheck it from fresh facts, and show what a merge would do. Never merges.
   review next        What the review needs next, and who it waits on.
