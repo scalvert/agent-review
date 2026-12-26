@@ -692,7 +692,7 @@ test('a policy change on the target invalidates the round; the target moving alo
   assert.equal(same.state.round, 1);
 
   repo.git('checkout', '-q', 'main');
-  repo.write('agent-review.json', JSON.stringify({ version: 1, review: { minReviewers: 3 } }));
+  repo.write('ptal.json', JSON.stringify({ version: 1, review: { minReviewers: 3 } }));
   repo.commit('tighten');
   repo.git('checkout', '-q', 'feature');
   const s = review.start({
@@ -708,7 +708,7 @@ test('a policy change on the target invalidates the round; the target moving alo
 
 test('a pull request that weakens its policy is reviewed under the trusted one, and a person must look', () => {
   const repo = gitRepo({ version: 1, independence: { minFamilies: 2 } });
-  repo.write('agent-review.json', JSON.stringify({ version: 1, independence: { minFamilies: 1 } }));
+  repo.write('ptal.json', JSON.stringify({ version: 1, independence: { minFamilies: 1 } }));
   const head = repo.commit('weaken');
   const review = openReview(stateRoot(), REF);
   const s = review.start({
@@ -736,7 +736,7 @@ test('a pull request that weakens its policy is reviewed under the trusted one, 
 });
 
 test('a change to an escalation path goes to a person', () => {
-  const repo = gitRepo({ version: 1, escalation: { paths: ['agent-review.json', '.github/**'] } });
+  const repo = gitRepo({ version: 1, escalation: { paths: ['ptal.json', '.github/**'] } });
   repo.write('.github/workflows/ci.yml', 'on: push\n');
   repo.commit('ci');
   const s = openReview(stateRoot(), REF).start({
@@ -1359,7 +1359,7 @@ test("the round cap counts new code: a restart because the target's policy chang
   // The policy on main changes; the head does not.
   repo.git('checkout', '-q', 'main');
   repo.write(
-    'agent-review.json',
+    'ptal.json',
     `${JSON.stringify({ version: 1, review: { maxRounds: 2, minReviewers: 2 } })}\n`
   );
   repo.commit('stricter policy');

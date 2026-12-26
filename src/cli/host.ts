@@ -21,7 +21,7 @@ import { githubAdapter } from '../adapters/github.ts';
 import { gitlabAdapter } from '../adapters/gitlab.ts';
 import type { HostAdapter, HostKind } from '../adapters/host.ts';
 import { POLICY_FILE, type HostSettings } from '../core/policy/defaults.ts';
-import type { PolicyProblem } from '../core/policy/load.ts';
+import type { PolicyProblem, PolicyWarning } from '../core/policy/load.ts';
 import { trustedPolicy } from '../core/policy/trust.ts';
 import { validateHostSettings } from '../core/policy/validate.ts';
 import type { GitReader } from '../core/git.ts';
@@ -347,6 +347,7 @@ export interface HostGit extends GitReader {
  * @param options.repo The repository as owner/name, if known.
  * @param options.environment The environment variables, for the configuration's path.
  * @param options.home The home directory.
+ * @param options.warn Told of each warning about the legacy policy file.
  * @returns The chosen host.
  */
 export function chooseHost({
@@ -355,7 +356,9 @@ export function chooseHost({
   repo = null,
   environment = process.env,
   home = homedir(),
+  warn,
 }: {
+  warn?: ((warning: PolicyWarning) => void) | undefined;
   git: HostGit;
   targetRef: string;
   repo?: string | null | undefined;
@@ -375,7 +378,7 @@ export function chooseHost({
   }
   let policy: PolicyHost | null = null;
   if (hasTarget) {
-    const t = trustedPolicy({ git, targetRef, head: targetRef, path: POLICY_FILE }).trusted;
+    const t = trustedPolicy({ git, targetRef, head: targetRef, warn }).trusted;
     const at = t.source.commit ? ` at ${t.source.commit.slice(0, 12)}` : '';
     policy = { host: t.policy.host ?? null, source: `${t.source.path ?? POLICY_FILE}${at}` };
   }

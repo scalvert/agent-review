@@ -22,7 +22,15 @@ import type {
   ReviewDraft,
   Thread,
 } from '../adapters/host.ts';
-import type { Finding, PolicySource, Reason, Review, ReviewState, Round } from '../index.ts';
+import type {
+  Finding,
+  PolicySource,
+  PolicyWarning,
+  Reason,
+  Review,
+  ReviewState,
+  Round,
+} from '../index.ts';
 import {
   activeRound,
   next,
@@ -78,11 +86,17 @@ export function describeSource(source: PolicySource): string {
  * @param git The local repository.
  * @param target The target branch, whose tip holds the trusted policy.
  * @param what What would be posted, for the message.
+ * @param warn Told of each warning about the legacy policy file.
  */
-export function checkPostAllowed(git: LocalGit, target: string, what: string): void {
+export function checkPostAllowed(
+  git: LocalGit,
+  target: string,
+  what: string,
+  warn?: (warning: PolicyWarning) => void
+): void {
   let t;
   try {
-    t = trustedPolicy({ git, targetRef: target, head: target, path: POLICY_FILE }).trusted;
+    t = trustedPolicy({ git, targetRef: target, head: target, warn }).trusted;
   } catch (error) {
     // An invalid policy is refused as everywhere else; a target that cannot
     // be read leaves nothing to give consent.
@@ -246,6 +260,7 @@ export interface PostResult {
  * @param options.host Chooses the host adapter; called only to post.
  * @param options.actor Who calls.
  * @param options.opId The operation's ID, if any.
+ * @param options.warn Told of each warning about the legacy policy file.
  * @returns What it did.
  */
 export function postReview({
@@ -256,6 +271,7 @@ export function postReview({
   host,
   actor,
   opId,
+  warn,
 }: {
   review: Review;
   git: () => LocalGit;
@@ -264,6 +280,7 @@ export function postReview({
   host: () => HostAdapter;
   actor: string;
   opId?: string | undefined;
+  warn?: ((warning: PolicyWarning) => void) | undefined;
 }): PostResult {
   const state = review.read();
   const r = activeRound(state);
@@ -292,7 +309,7 @@ export function postReview({
         { source: reported.policy.source }
       ),
     ]);
-  checkPostAllowed(git(), target(), 'the review');
+  checkPostAllowed(git(), target(), 'the review', warn);
 
   const findings = postable(state, reported);
   const posted = findings.filter((f) => f.thread);

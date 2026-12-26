@@ -78,9 +78,14 @@ test('paths: v2 lives under v2/, with the v1 key encoding', () => {
 });
 
 test('defaultStateRoot has no personal or tool-specific locations', () => {
+  assert.equal(defaultStateRoot({ PTAL_STATE_DIR: '/p' }, '/home/u'), '/p');
+  assert.equal(
+    defaultStateRoot({ PTAL_STATE_DIR: '/p', AGENT_REVIEWS_STATE_DIR: '/x' }, '/home/u'),
+    '/p'
+  );
   assert.equal(defaultStateRoot({ AGENT_REVIEWS_STATE_DIR: '/x' }, '/home/u'), '/x');
-  assert.equal(defaultStateRoot({ XDG_STATE_HOME: '/xdg' }, '/home/u'), '/xdg/agent-reviews');
-  assert.equal(defaultStateRoot({}, '/home/u'), '/home/u/.local/state/agent-reviews');
+  assert.equal(defaultStateRoot({ XDG_STATE_HOME: '/xdg' }, '/home/u'), '/xdg/ptal');
+  assert.equal(defaultStateRoot({}, '/home/u'), '/home/u/.local/state/ptal');
 });
 
 test('append and read: sequence numbers run 1, 2, 3 and the snapshot matches the log', () => {

@@ -297,7 +297,7 @@ test('$schema is not part of the policy: changing the URL keeps the digest', () 
 });
 
 test('the example policy is valid, and $schema is allowed', () => {
-  const p = parsePolicy(readFileSync(new URL('../examples/agent-review.json', import.meta.url)));
+  const p = parsePolicy(readFileSync(new URL('../examples/ptal.json', import.meta.url)));
   assert.equal(p.policy.review.minDepth, 'standard');
   assert.equal(p.policy.actions.merge.enabled, false);
   assert.throws(() => parse({ version: 1, $schema: 5 }), fails(POLICY_INVALID, ['$schema']));

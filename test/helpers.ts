@@ -23,11 +23,13 @@ export interface GitRepo {
  * A git repository with a policy on main and one commit on a feature branch.
  * @param policy The policy to commit, or null for none.
  * @param directory Where to create it: a new temporary directory unless given.
+ * @param policyFile The policy file's name: ptal.json, or the legacy agent-review.json.
  * @returns The repository, helpers to change it, and the feature head.
  */
 export function gitRepo(
   policy: unknown = DEFAULT_POLICY,
-  directory: string = mkdtempSync(path.join(tmpdir(), 'wf-repo-'))
+  directory: string = mkdtempSync(path.join(tmpdir(), 'wf-repo-')),
+  policyFile = 'ptal.json'
 ): GitRepo {
   mkdirSync(directory, { recursive: true });
   const git = (...gitArguments: string[]): string =>
@@ -56,7 +58,7 @@ export function gitRepo(
     git('commit', '-q', '--allow-empty', '-m', message);
     return git('rev-parse', 'HEAD');
   };
-  if (policy) write('agent-review.json', `${JSON.stringify(policy, null, 2)}\n`);
+  if (policy) write(policyFile, `${JSON.stringify(policy, null, 2)}\n`);
   write('src/a.js', '1\n');
   commit('base');
   git('checkout', '-q', '-b', 'feature');

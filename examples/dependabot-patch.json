@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/scalvert/agent-review/main/schema/policy-v1.schema.json",
+  "$schema": "https://raw.githubusercontent.com/scalvert/ptal/main/schema/policy-v1.schema.json",
   "version": 1,
   "review": {
     "requiredLenses": ["correctness", "security"],
@@ -8,7 +8,7 @@
   "independence": { "minFamilies": 2, "verifier": "family" },
   "thresholds": { "classify": 0.9 },
   "escalation": {
-    "paths": ["agent-review.json", ".github/**"],
+    "paths": ["ptal.json", ".github/**"],
     "categories": ["policy", "security-sensitive", "deps-other", "feature"]
   },
   "actions": {

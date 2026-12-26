@@ -1,10 +1,10 @@
 # Review policy
 
-A repository sets its review rules in `agent-review.json` at its root. The harness reads it from the target branch, validates it strictly, and records which version of it governed each review.
+A repository sets its review rules in `ptal.json` at its root. The harness reads it from the target branch, validates it strictly, and records which version of it governed each review.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/scalvert/agent-review/main/schema/policy-v1.schema.json",
+  "$schema": "https://raw.githubusercontent.com/scalvert/ptal/main/schema/policy-v1.schema.json",
   "version": 1,
   "review": {
     "minDepth": "standard",
@@ -13,7 +13,7 @@ A repository sets its review rules in `agent-review.json` at its root. The harne
   },
   "independence": { "minFamilies": 2, "verifier": "family", "secondVerifierForBlockers": true },
   "escalation": {
-    "paths": ["agent-review.json", "package.json"],
+    "paths": ["ptal.json", "package.json"],
     "categories": ["policy", "security-sensitive"]
   }
 }
@@ -23,10 +23,16 @@ A repository sets its review rules in `agent-review.json` at its root. The harne
 
 The trusted policy is the file at the target branch's tip when the review starts. It is never the head's copy, and never the merge base's copy. This means:
 
-- A change cannot weaken its own review. Editing or deleting `agent-review.json` in a pull request has no effect on that pull request's review.
-- A change that touches `agent-review.json` always goes to a person, whatever `escalation.paths` says. A policy cannot remove its own protection.
+- A change cannot weaken its own review. Editing or deleting `ptal.json` in a pull request has no effect on that pull request's review.
+- A change that touches the policy file always goes to a person, whatever `escalation.paths` says. A policy cannot remove its own protection.
 - A policy tightened on the target after a change branched still applies to that change.
 - With no file, the built-in defaults apply. They permit no external actions.
+
+### Migrating from agent-review.json
+
+Before the rename to `ptal`, the policy file was `agent-review.json`. When a ref has no `ptal.json`, the harness reads `agent-review.json` there and prints a warning that suggests `ptal migrate`. When it has both, `ptal.json` is trusted and a warning says `agent-review.json` is ignored. A change that moves the policy from one name to the other goes to a person, like any change to it.
+
+`ptal migrate` runs `git mv agent-review.json ptal.json` at the top of the repository and leaves the rename staged for you to review and commit. It refuses with a reason when `ptal.json` already exists, when `agent-review.json` is missing, untracked or deleted, or outside a git repository.
 
 Each review records the policy's source: the ref, the commit, the path, the SHA-256 of the file's bytes (`source.digest`), and a digest of the resolved policy (`effectiveDigest`). A later stage invalidates a review when either digest changes.
 
@@ -63,7 +69,7 @@ Every setting is optional, except `version`. The JSON Schema in `schema/policy-v
 | `evidence.decision`                      | `["rationale"]`                    | The fields every decision must have.                                                                                                                                                                                                                                                                                                                                                                                                |
 | `thresholds.report`                      | `0.7`                              | Report a finding at or above this verification probability.                                                                                                                                                                                                                                                                                                                                                                         |
 | `thresholds.classify`                    | `0.8`                              | Below this classification probability, a person decides.                                                                                                                                                                                                                                                                                                                                                                            |
-| `escalation.paths`                       | `["agent-review.json"]`            | A change to any of these globs goes to a person.                                                                                                                                                                                                                                                                                                                                                                                    |
+| `escalation.paths`                       | `["ptal.json"]`                    | A change to any of these globs goes to a person.                                                                                                                                                                                                                                                                                                                                                                                    |
 | `escalation.categories`                  | `["policy", "security-sensitive"]` | A change classified as any of these goes to a person.                                                                                                                                                                                                                                                                                                                                                                               |
 | `actions.post`                           | `false`                            | Whether the harness may post comments or reviews.                                                                                                                                                                                                                                                                                                                                                                                   |
 | `actions.merge.enabled`                  | `false`                            | Lets the harness decide merge eligibility. It needs at least one rule. Nothing merges: the harness ships only a dry-run executor.                                                                                                                                                                                                                                                                                                   |

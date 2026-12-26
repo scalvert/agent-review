@@ -2,7 +2,10 @@
 // permits no external actions.
 import type { Severity } from '../workflow/kinds.ts';
 
-export const POLICY_FILE = 'agent-review.json';
+export const POLICY_FILE = 'ptal.json';
+// The policy file's name before the rename to ptal. It is still read when
+// ptal.json is absent, with a warning; `ptal migrate` renames it.
+export const LEGACY_POLICY_FILE = 'agent-review.json';
 export const SUPPORTED_VERSIONS = [1] as const;
 export const DEPTHS = ['quick', 'standard', 'deep'] as const;
 export const VERIFIER_INDEPENDENCE = ['model', 'family'] as const;

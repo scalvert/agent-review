@@ -32,11 +32,11 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 6. Rename to ptal and migration
 
-- [ ] 6.1 Rename the package to `ptal`, remove `private`, add the `ptal` bin and keep `agent-review` as a second bin. Verify: `npm pack --dry-run` lists both bins, and a bintastic test runs each name.
-- [ ] 6.2 Read `ptal.json`, falling back to `agent-review.json`, and `PTAL_ACTOR` and `PTAL_STATE_DIR`, falling back to the old names, with one warning per fallback. Verify: tests cover each fallback, both policy files present, and the warnings.
-- [ ] 6.3 Copy the old state directory once on first run through a temporary sibling and a rename, and write `migrated-from.json`. Verify: a test checks that old files keep their bytes and modification times, that a second run copies nothing, and that a failure leaves no new directory.
-- [ ] 6.4 Add `ptal migrate`, which stages `git mv agent-review.json ptal.json` and refuses with a reason when it cannot. Verify: tests cover the rename and each refusal.
-- [ ] 6.5 Update README, docs and examples to the new names. Verify: `grep -rn "agent-review" docs README.md examples` finds only the migration notes.
+- [x] 6.1 Rename the package to `ptal`, remove `private`, add the `ptal` bin and keep `agent-review` as a second bin. Verify: `npm pack --dry-run` lists both bins, and a bintastic test runs each name.
+- [x] 6.2 Read `ptal.json`, falling back to `agent-review.json`, and `PTAL_ACTOR` and `PTAL_STATE_DIR`, falling back to the old names, with one warning per fallback. Verify: tests cover each fallback, both policy files present, and the warnings.
+- [x] 6.3 Copy the old state directory once on first run through a temporary sibling and a rename, and write `migrated-from.json`. Verify: a test checks that old files keep their bytes and modification times, that a second run copies nothing, and that a failure leaves no new directory.
+- [x] 6.4 Add `ptal migrate`, which stages `git mv agent-review.json ptal.json` and refuses with a reason when it cannot. Verify: tests cover the rename and each refusal.
+- [x] 6.5 Update README, docs and examples to the new names. Verify: `grep -rn "agent-review" docs README.md examples` finds only the migration notes.
 
 ## 7. The three skills
 

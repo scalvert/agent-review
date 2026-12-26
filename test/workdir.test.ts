@@ -656,6 +656,7 @@ function cli(
   { actor, text = false }: { actor?: string; text?: boolean } = {}
 ) {
   const environment = { ...process.env };
+  delete environment.PTAL_ACTOR;
   delete environment.AGENT_REVIEW_ACTOR;
   const r = spawnSync(
     'node',

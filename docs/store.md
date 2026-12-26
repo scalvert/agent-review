@@ -15,7 +15,7 @@ Each review has an append-only event log and a snapshot derived from it. People 
   reviews/<owner>/<repo>/<key>.json   v1 ledgers, read but never changed
 ```
 
-The state root is chosen by the caller. `defaultStateRoot()` returns `$AGENT_REVIEWS_STATE_DIR`, else `$XDG_STATE_HOME/agent-reviews`, else `~/.local/state/agent-reviews`. Keys are percent-encoded, so `feat/x` becomes `feat%2Fx`, and distinct keys never share a path.
+The state root is chosen by the caller. `defaultStateRoot()` returns `$PTAL_STATE_DIR`, else `$XDG_STATE_HOME/ptal`, else `~/.local/state/ptal`. It never copies state. Keys are percent-encoded, so `feat/x` becomes `feat%2Fx`, and distinct keys never share a path.
 
 ## Events
 
@@ -35,6 +35,11 @@ The state root is chosen by the caller. `defaultStateRoot()` returns `$AGENT_REV
 - `actor` is `human:<name>`, `agent:<runtime>` or `system:<name>`. Actors are declared, not verified. Later stages record which runs the harness executed itself and which it was only told about.
 - `seq` starts at 1 and has no gaps.
 - `op` ties each event to the append that wrote it.
+- `schema` keeps the name `agent-review.event/v1` from before the rename to `ptal`, and the snapshot and lease schemas keep theirs, so logs written under either name read the same. A rename would change stored data, which the store never does.
+
+## Migrating from agent-reviews
+
+The command line, not the store, copies an older state directory into the `ptal` one: `~/.local/state/agent-reviews`, or the v1 tools' `~/.local/state/scalvert`. It copies once, through a temporary sibling that is renamed into place with `migrated-from.json` inside, and only reads the old directory. [The command line](cli.md#migrating-from-agent-review) has the details.
 
 ## Guarantees
 
@@ -59,7 +64,7 @@ Not covered: a state root shared between machines over a network file system, wh
 
 ## Work directories and gc
 
-A review often needs scratch space: a checkout of the pull request head, a model's profile, eval output. `workdir(root, ref, { actor })` (`agent-review review workdir`) returns the review's `work/` directory, creates it if it is missing, and gives the caller a lease. The review must already exist. Nothing is written to the event log, so older builds read the review as before.
+A review often needs scratch space: a checkout of the pull request head, a model's profile, eval output. `workdir(root, ref, { actor })` (`ptal review workdir`) returns the review's `work/` directory, creates it if it is missing, and gives the caller a lease. The review must already exist. Nothing is written to the event log, so older builds read the review as before.
 
 ### Leases
 
@@ -74,7 +79,7 @@ A lease says "I am using this directory". Nothing else can say that: reading fil
 
 ### Status
 
-`planGc(root, options)` gives every work directory one status, whether it is `removable`, and why. `agent-review workdirs` lists them. The first status that applies wins:
+`planGc(root, options)` gives every work directory one status, whether it is `removable`, and why. `ptal workdirs` lists them. The first status that applies wins:
 
 | Status      | When                                                                                                                 | Removable |
 | ----------- | -------------------------------------------------------------------------------------------------------------------- | --------- |
@@ -102,9 +107,9 @@ A directory is `protected` when:
 
 ### gc
 
-`applyGc(root, plan)` (`agent-review gc --apply`) removes what the plan marked removable. `gc` without `--apply` is a dry run. For each directory it holds the review's lock and assesses it again, with the host state from the plan. A directory that gained a lease, changed since the plan, now holds git work, or resolves outside the state root is kept with the new reasons. Holding the lock means no lease can be taken between the check and the removal.
+`applyGc(root, plan)` (`ptal gc --apply`) removes what the plan marked removable. `gc` without `--apply` is a dry run. For each directory it holds the review's lock and assesses it again, with the host state from the plan. A directory that gained a lease, changed since the plan, now holds git work, or resolves outside the state root is kept with the new reasons. Holding the lock means no lease can be taken between the check and the removal.
 
-A directory that cannot be removed, for example because of a permission error, has status `failed`, `removed: false` and one reason with code `remove-failed` and the error's `code` and `message`. It may be partly removed, and its leases are left alone. The run goes on to the next directory, and the `removed` total counts only the directories that went. `agent-review gc --apply` prints the whole result, then exits 1 with the error `store/remove-failed` on stderr.
+A directory that cannot be removed, for example because of a permission error, has status `failed`, `removed: false` and one reason with code `remove-failed` and the error's `code` and `message`. It may be partly removed, and its leases are left alone. The run goes on to the next directory, and the `removed` total counts only the directories that went. `ptal gc --apply` prints the whole result, then exits 1 with the error `store/remove-failed` on stderr.
 
 It removes `work/` and the leases that no longer count. `events.jsonl` and `snapshot.json` are never removed, so a collected review keeps its whole history.
 

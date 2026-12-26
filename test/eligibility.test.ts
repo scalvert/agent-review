@@ -378,7 +378,7 @@ test('a changed head, merge base or policy makes the review stale for merging', 
   ]);
   assert.deepEqual(codesFor(state, with_(facts, { mergeBase: otherBase })), ['merge-base-changed']);
   repo.git('checkout', '-q', 'main');
-  repo.write('agent-review.json', JSON.stringify({ ...POLICY, thresholds: { classify: 0.99 } }));
+  repo.write('ptal.json', JSON.stringify({ ...POLICY, thresholds: { classify: 0.99 } }));
   repo.commit('tighten');
   const round = state.rounds[1];
   assert.ok(round);

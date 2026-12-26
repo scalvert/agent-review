@@ -66,6 +66,7 @@ export type { PathMatch } from './core/glob.ts';
 export {
   DEFAULT_POLICY,
   POLICY_FILE,
+  LEGACY_POLICY_FILE,
   SUPPORTED_VERSIONS,
   DEPTHS,
   CATEGORIES,
@@ -111,7 +112,13 @@ export { applyOverrides } from './core/policy/overrides.ts';
 export type { AppliedOverride, OverriddenPolicy } from './core/policy/overrides.ts';
 export { resolveDepth } from './core/policy/depth.ts';
 export type { DepthChoice, DepthOptions, DepthRaise } from './core/policy/depth.ts';
-export { trustedPolicy, POLICY_CHANGE } from './core/policy/trust.ts';
+export {
+  trustedPolicy,
+  policyFileAt,
+  POLICY_CHANGE,
+  LEGACY_FILE,
+  LEGACY_IGNORED,
+} from './core/policy/trust.ts';
 export type {
   PolicyEscalation,
   ProposedPolicy,

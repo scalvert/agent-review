@@ -38,7 +38,7 @@ const user = (
   host: HostSettings | null,
   hosts: Record<string, HostSettings> = {}
 ): UserHostConfig => ({ path: USER_PATH, host, hosts });
-const policy = (host: HostSettings | null) => ({ host, source: `agent-review.json at ${TIP}` });
+const policy = (host: HostSettings | null) => ({ host, source: `ptal.json at ${TIP}` });
 
 const fails = (code: string, pattern?: RegExp) => (error: HostError) => {
   assert.ok(error instanceof HostError, String(error));
@@ -111,7 +111,7 @@ test('the trusted policy wins over the user and the remote', () => {
     kind: 'gitlab',
     cli: 'glab',
     url: null,
-    source: `host in agent-review.json at ${TIP}`,
+    source: `host in ptal.json at ${TIP}`,
   });
 });
 
@@ -138,7 +138,7 @@ test('an unknown self-hosted remote refuses with the host field to set', () => {
     () => resolveHost({ remote: 'git@gitlab.example.com:team/app.git', userPath: USER_PATH }),
     fails(
       HOST_UNKNOWN,
-      /origin remote is on gitlab\.example\.com, which is not github\.com or gitlab\.com\. Set host\.kind in agent-review\.json or in \/home\/me\/\.config\/ptal\/config\.json, such as \{ "host": \{ "kind": "gitlab", "url": "https:\/\/gitlab\.example\.com" \} \}/
+      /origin remote is on gitlab\.example\.com, which is not github\.com or gitlab\.com\. Set host\.kind in ptal\.json or in \/home\/me\/\.config\/ptal\/config\.json, such as \{ "host": \{ "kind": "gitlab", "url": "https:\/\/gitlab\.example\.com" \} \}/
     )
   );
   // A token in the remote's URL never reaches the message.
@@ -166,7 +166,7 @@ test('a source that names the host settles a self-hosted remote, with its addres
     kind: 'gitlab',
     cli: 'glab',
     url: 'https://gitlab.example.com',
-    source: `host in agent-review.json at ${TIP}`,
+    source: `host in ptal.json at ${TIP}`,
   });
 });
 
@@ -303,7 +303,7 @@ const fakeGit = (remote: string | null, policyFile: string | null): HostGit => (
     return TIP;
   },
   readFile: (_commit, file) =>
-    file === 'agent-review.json' && policyFile !== null ? Buffer.from(policyFile) : null,
+    file === 'ptal.json' && policyFile !== null ? Buffer.from(policyFile) : null,
 });
 
 /**
@@ -343,7 +343,7 @@ test('chooseHost reads the remote, the user configuration and the policy at the 
     kind: 'github',
     cli: 'gh-work',
     url: null,
-    source: `host in agent-review.json at ${TIP.slice(0, 12)}`,
+    source: `host in ptal.json at ${TIP.slice(0, 12)}`,
   });
 
   // A policy without host leaves the choice to the earlier sources.
@@ -368,6 +368,7 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
       ...process.env,
       XDG_CONFIG_HOME: temporary(),
     };
+    delete environment.PTAL_ACTOR;
     delete environment.AGENT_REVIEW_ACTOR;
     const r = spawnSync(
       'node',
@@ -397,13 +398,13 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
   const unknown = eligibility();
   assert.equal(unknown.status, 1);
   assert.equal(unknown.error.code, HOST_UNKNOWN);
-  assert.match(unknown.error.message, /gitlab\.example\.com.*Set host\.kind in agent-review\.json/);
+  assert.match(unknown.error.message, /gitlab\.example\.com.*Set host\.kind in ptal\.json/);
 
   // The trusted policy settles the host. Its CLI, named so that it cannot
   // be on the path, is checked before anything calls GitLab.
   repo.git('checkout', '-q', 'main');
   repo.write(
-    'agent-review.json',
+    'ptal.json',
     JSON.stringify({ version: 1, host: { kind: 'gitlab', cli: 'glab-not-installed-for-test' } })
   );
   repo.commit('name the host');

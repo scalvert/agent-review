@@ -239,7 +239,7 @@ exports[`each command > policy check, of a file and of the trusted policy > poli
     },
     "escalation": {
       "paths": [
-        "agent-review.json"
+        "ptal.json"
       ],
       "categories": [
         "policy",
@@ -267,7 +267,7 @@ exports[`each command > policy check, of a file and of the trusted policy > poli
   "valid": true,
   "source": {
     "kind": "repo",
-    "path": "agent-review.json",
+    "path": "ptal.json",
     "ref": "main",
     "commit": "<sha>",
     "digest": "sha256:<digest>"
@@ -308,7 +308,7 @@ exports[`each command > policy check, of a file and of the trusted policy > poli
     },
     "escalation": {
       "paths": [
-        "agent-review.json"
+        "ptal.json"
       ],
       "categories": [
         "policy",
@@ -930,7 +930,7 @@ exports[`each command > the review flow, from start to a disposed finding > revi
       "policy": {
         "source": {
           "kind": "repo",
-          "path": "agent-review.json",
+          "path": "ptal.json",
           "ref": "main",
           "commit": "<sha>",
           "digest": "sha256:<digest>"
@@ -973,7 +973,7 @@ exports[`each command > the review flow, from start to a disposed finding > revi
           },
           "escalation": {
             "paths": [
-              "agent-review.json"
+              "ptal.json"
             ],
             "categories": [
               "policy",
@@ -1209,7 +1209,7 @@ exports[`each command > the review flow, from start to a disposed finding > revi
 `;
 
 exports[`help and usage > --help prints every command on stdout and exits 0 1`] = `
-"Usage: agent-review <command> [options]
+"Usage: ptal <command> [options]
 
 Commands:
   review start       Start a review round bound to the head, merge base and trusted policy, or confirm the current one.
@@ -1236,8 +1236,9 @@ Commands:
   workdirs           Every review's work directory: in use, protected, in review, paused, done or idle, and whether gc may remove it.
   gc                 Remove the work directories that are done or idle. A dry run unless --apply. Never removes one in use or with git work, or any review history.
   policy check       Validate a policy file, or show the trusted policy for a target ref.
+  migrate            Rename agent-review.json to ptal.json with git mv. The rename is staged, not committed.
 
 Common options: --repo owner/name --key <pr|branch> --actor human:<name>|agent:<runtime> --state <dir> --cwd <repo dir> --op-id <id>
-The actor can also come from AGENT_REVIEW_ACTOR. Every mutating command needs one.
+The actor can also come from PTAL_ACTOR. Every mutating command needs one.
 Output is JSON, or short text at a terminal. --json and --text choose explicitly."
 `;
