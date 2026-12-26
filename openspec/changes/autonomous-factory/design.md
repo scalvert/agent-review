@@ -16,7 +16,7 @@ Non-goals: a cloud runner, releasing without the owner, a general CI system, or 
 
 ### A LaunchAgent, running from the factory's own clone
 
-The factory runs from `~/.local/share/ptal-factory/agent-review`, a clone it owns, never from a checkout people or other agents use. A LaunchAgent runs `npm run factory -- --watch` there with `KeepAlive`, so launchd starts it at login and restarts it after a crash. The log goes to `~/Library/Logs/ptal-factory.log`. `npm run factory:install` writes the plist, makes the clone if it is missing, and loads the agent. The owner runs it once, because installing a service is the owner's call.
+The factory runs from `~/.local/share/ptal-factory/agent-review`, a clone it owns, never from a checkout people or other agents use. A LaunchAgent runs `npm run factory:service` there with `KeepAlive`, so launchd starts it at login and restarts it after a crash. That supervisor, `.sandcastle/supervise.ts`, runs one factory pass at a time as a child process, because a factory that throws at startup cannot roll itself back; only a process outside it can. The log goes to `~/Library/Logs/ptal-factory.log`. `npm run factory:install` writes the plist, makes the clone if it is missing, and loads the agent. The owner runs it once, because installing a service is the owner's call.
 
 The factory wraps each issue's work in `caffeinate -i`, so the Mac does not sleep in the middle of a run, but it lets the Mac sleep between passes. Work that a sleep interrupts restarts from GitHub's state on wake, which is safe because every step already reads the current state first.
 
@@ -28,7 +28,7 @@ New issues are checked every minute with one `gh issue list` call, because `gh e
 
 ### The factory updates itself, with a fallback
 
-Issues labeled `factory` may change `.sandcastle/`. After each pass, the service fetches main and restarts on it if `.sandcastle/` changed. Before it restarts, it records the commit it was running as the last good version in `~/.local/share/ptal-factory/good`. If the new version exits within its first pass, the service checks out the last good version, runs from that, and alerts the owner, because a factory that cannot start cannot fix itself.
+Issues labeled `factory` may change `.sandcastle/`. After each pass, the service fetches main and restarts on it if `.sandcastle/` changed. Before it restarts, it records the commit it was running as the last good version in `~/.local/share/ptal-factory/good`. If the new version exits within its first pass, the service checks out the last good version, runs from that, and alerts the owner, because a factory that cannot start cannot fix itself. It records the failed commit in `~/.local/share/ptal-factory/bad` and does not move to it again, so it waits for the next change to `.sandcastle/` on main. The supervisor loads its own code once, so after a new version that changed the supervisor finishes its first pass, the supervisor exits and launchd starts the new one. A supervisor that throws at startup is the one failure this fallback does not cover; the owner sees launchd restarting it in the log.
 
 A factory pull request always gets a second reviewer, and the reviewers check that the merge, label and alert paths still behave as specified. The rule that the package's own code never gains a merge path does not change: the factory merges, the package does not.
 
