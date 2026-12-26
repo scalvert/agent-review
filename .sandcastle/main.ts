@@ -43,10 +43,14 @@ execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inheri
 const issue = JSON.parse(
   execFileSync(
     "gh",
-    ["issue", "view", String(issueNumber), "--json", "title,body"],
+    ["issue", "view", String(issueNumber), "--json", "title,body,labels"],
     { encoding: "utf8" },
   ),
-) as { title: string; body: string };
+) as { title: string; body: string; labels: { name: string }[] };
+
+// The factory's own code changes only for issues the owner labels `factory`,
+// because those changes alter how every later issue is built and merged.
+const factoryIssue = issue.labels.some((label) => label.name === "factory");
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
@@ -82,6 +86,9 @@ const result = await run({
     ISSUE_TITLE: issue.title,
     ISSUE_BODY: issue.body,
     REVIEW_FEEDBACK: feedback || "None. This is the first pass.",
+    SANDCASTLE_RULE: factoryIssue
+      ? "This issue is labeled `factory`, so you may change `.sandcastle/`. Keep the factory working at every commit: it builds and merges every later issue."
+      : "Do not edit `.sandcastle/`.",
   },
   maxIterations: 3,
   hooks: {
@@ -108,12 +115,10 @@ const git = (args: string[]) =>
 
 /**
  * Runs the repository's own checks on the agent's branch, in a fresh worktree
- * on the host, so a pull request never rests on the agent's word alone. Returns
- * notes for the pull request, such as a test that passed only on a retry.
+ * on the host, so a pull request never rests on the agent's word alone.
  */
-function checkBranch(branch: string): string[] {
+function checkBranch(branch: string) {
   const dir = mkdtempSync(join(tmpdir(), "sandcastle-check-"));
-  const notes: string[] = [];
   git(["worktree", "add", "--detach", dir, branch]);
   try {
     const sh = (cmd: string, args: string[]) =>
@@ -126,26 +131,16 @@ function checkBranch(branch: string): string[] {
     for (const script of ["typecheck", "lint", "format:check"]) {
       if (pkg.scripts?.[script]) sh("npm", ["run", script]);
     }
-    // One workdir test fails on main about a third of the time. A retry keeps
-    // that flake from blocking every pull request, and the note keeps it visible.
-    for (let attempt = 1; ; attempt++) {
-      try {
-        sh("npm", ["test"]);
-        break;
-      } catch (error) {
-        if (attempt === 3) throw error;
-        notes.push(`\`npm test\` failed on attempt ${attempt} and was retried.`);
-      }
-    }
+    // No retry: a test that passes only on a second try is a flake to fix at
+    // its cause, and a retry here would hide it.
+    sh("npm", ["test"]);
   } finally {
     git(["worktree", "remove", "--force", dir]);
   }
-  return notes;
 }
 
-let notes: string[];
 try {
-  notes = checkBranch(result.branch);
+  checkBranch(result.branch);
 } catch {
   console.error(
     `No pull request opened: the repository's checks failed on ${result.branch}. ` +
@@ -181,7 +176,6 @@ if (open[0]) {
       `Closes #${issueNumber}`,
       "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
       `Commits:\n${commits}`,
-      ...(notes.length ? [`Check notes:\n${notes.map((n) => `- ${n}`).join("\n")}`] : []),
       "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
     ].join("\n\n"),
   ]);
