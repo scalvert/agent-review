@@ -27,8 +27,8 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 5. Posting and threads commands
 
-- [ ] 5.1 Add `ptal review post`, which refuses unless `actions.post` is true and the review is reported at the current head, submits one comment-only review, and records each thread as `review link` does. Verify: tests cover the refusals, a finding with no changed line going to the body, no internal finding numbers in line comments, and a second run printing the first URL without posting.
-- [ ] 5.2 Add `ptal threads list`, `threads reply` (with `--body-file` and `-` for stdin) and `threads resolve`, with `--expect-comments` on the two that write and an `actions.post` check. Verify: tests cover each command, the policy refusal, and the moved-thread refusal; bintastic tests cover the help text.
+- [x] 5.1 Add `ptal review post`, which refuses unless `actions.post` is true and the review is reported at the current head, submits one comment-only review, and records each thread as `review link` does. Verify: tests cover the refusals, a finding with no changed line going to the body, no internal finding numbers in line comments, and a second run printing the first URL without posting.
+- [x] 5.2 Add `ptal threads list`, `threads reply` (with `--body-file` and `-` for stdin) and `threads resolve`, with `--expect-comments` on the two that write and an `actions.post` check. Verify: tests cover each command, the policy refusal, and the moved-thread refusal; bintastic tests cover the help text.
 
 ## 6. Rename to ptal and migration
 
