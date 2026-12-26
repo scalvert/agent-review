@@ -35,6 +35,8 @@ import type {
 } from '../src/index.ts';
 import { npmDependencyChanges } from '../src/adapters/npm.ts';
 import { githubFacts } from '../src/adapters/github.ts';
+import { gitlabAdapter } from '../src/adapters/gitlab.ts';
+import { gitlabRecordings, recordedGlab } from './gitlab-recorded.ts';
 import { gitRepo, stateRoot } from './helpers.ts';
 import { next } from '../src/index.ts';
 
@@ -918,4 +920,32 @@ test('a round stored by an older build, without the newer merge settings, is blo
   const decision = evaluateEligibility({ state: old, facts });
   assert.equal(decision.outcome, BLOCKED);
   assert.deepEqual(codes(decision), ['merge-disabled', 'disqualifying-finding']);
+});
+
+test('on GitLab, a failed pipeline blocks and names the failed job', () => {
+  const { state, facts, head } = eligibleCase();
+  const rest = gitlabRecordings();
+  const mr = rest['GET projects/acme%2Fwidgets/merge_requests/9'];
+  mr.sha = head;
+  mr.head_pipeline = { ...mr.head_pipeline, sha: head, status: 'failed' };
+  rest['GET projects/acme%2Fwidgets/pipelines/77/jobs'] = [
+    { name: 'lint', status: 'success', allow_failure: false },
+    { name: 'unit tests', status: 'failed', allow_failure: false },
+  ];
+  const { glab } = recordedGlab(rest);
+  const lab = gitlabAdapter({ glab }).eligibilityFacts(REF);
+  const decision = evaluateEligibility({
+    state,
+    facts: { ...facts, checks: lab.checks, source: 'gitlab' },
+  });
+  assert.equal(decision.outcome, BLOCKED);
+  assert.deepEqual(
+    decision.reasons.map((r) => [r.code, r.message]),
+    [
+      ['check-not-green', 'required check pipeline is completed/failure'],
+      ['check-failed', 'check unit tests ended failure'],
+      ['check-failed', 'check pipeline ended failure'],
+    ]
+  );
+  assert.equal(decision.provenance.factsSource, 'gitlab');
 });

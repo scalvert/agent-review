@@ -968,20 +968,21 @@ function runCommand(
           importLegacyV1(review.log, reference, legacyV1Path(h.root(), reference));
         return review;
       },
-      // Facts for eligibility: from a file, or fresh from GitHub plus the
-      // local repository. Read again on every call, so a recheck is real.
+      // Facts for eligibility: from a file, or fresh from the code host plus
+      // the local repository. Read again on every call, so a recheck is real.
       facts: (file) => {
         // A file's facts are the caller's word, so they are marked as such
-        // whatever the file says; only fetched facts are "github".
-        // eligibility treats every fact as possibly missing, so the file's
-        // JSON is taken as facts and checked there.
+        // whatever the file says; only fetched facts carry the host's kind,
+        // "github" or "gitlab". eligibility treats every fact as possibly
+        // missing, so the file's JSON is taken as facts and checked there.
         if (file) return { ...(readJson(file) as EligibilityFacts), source: 'file' };
         if (!o.pr)
-          throw new UsageError('give --pr <number> to read facts from GitHub, or --facts <file>');
+          throw new UsageError(
+            'give --pr <number> to read facts from the code host, or --facts <file>'
+          );
         const round = activeRound(h.review().read());
-        const host = h
-          .host(o.target ?? round?.binding.target.ref ?? h.target(undefined))
-          .eligibilityFacts({ repo: need(o, 'repo'), key: o.pr });
+        const adapter = h.host(o.target ?? round?.binding.target.ref ?? h.target(undefined));
+        const host = adapter.eligibilityFacts({ repo: need(o, 'repo'), key: o.pr });
         if (!round)
           return { ...host, mergeBase: null, policyDigest: null, dependencyChanges: null };
         const git = h.git();
@@ -996,13 +997,15 @@ function runCommand(
             head: host.head,
           });
         } catch (error) {
+          const reference =
+            adapter.kind === 'gitlab' ? `merge-requests/${o.pr}/head` : `pull/${o.pr}/head`;
           throw new UsageError(
-            `${messageOf(error)}. Fetch the pull request first: git fetch origin pull/${o.pr}/head`
+            `${messageOf(error)}. Fetch the change first: git fetch origin ${reference}`
           );
         }
         return {
           ...host,
-          source: 'github',
+          source: adapter.kind,
           localTarget: local.target,
           mergeBase: local.mergeBase,
           policyDigest: local.policyDigest,

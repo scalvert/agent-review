@@ -231,10 +231,19 @@ test('the adapter is built only once the CLI checks out, and with the chosen com
     () => hostAdapterFor(GITHUB, probe({ installed: false }).run),
     fails(HOST_CLI_MISSING)
   );
-  // GitLab and GitHub Enterprise have no adapter yet, and say so before
-  // running anything.
+  // GitLab gets its adapter once glab checks out, for the instance it names.
+  const lab = probe();
+  assert.equal(hostAdapterFor({ ...GITLAB, cli: 'glab-work' }, lab.run).kind, 'gitlab');
+  assert.deepEqual(lab.calls, [
+    ['glab-work', '--version'],
+    ['glab-work', 'auth', 'status', '--hostname', 'gitlab.example.com'],
+  ]);
+  assert.throws(
+    () => hostAdapterFor(GITLAB, probe({ installed: false }).run),
+    fails(HOST_CLI_MISSING, /glab/)
+  );
+  // GitHub Enterprise has no adapter yet, and says so before running anything.
   const none = probe();
-  assert.throws(() => hostAdapterFor(GITLAB, none.run), fails(HOST_UNSUPPORTED, /GitLab/));
   assert.throws(
     () => hostAdapterFor({ ...GITHUB, url: 'https://github.example.com' }, none.run),
     fails(HOST_UNSUPPORTED, /github\.example\.com/)
@@ -390,13 +399,19 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
   assert.equal(unknown.error.code, HOST_UNKNOWN);
   assert.match(unknown.error.message, /gitlab\.example\.com.*Set host\.kind in agent-review\.json/);
 
-  // The trusted policy settles the host; GitLab has no adapter yet, so the
-  // command says so instead of running glab.
+  // The trusted policy settles the host. Its CLI, named so that it cannot
+  // be on the path, is checked before anything calls GitLab.
   repo.git('checkout', '-q', 'main');
-  repo.write('agent-review.json', JSON.stringify({ version: 1, host: { kind: 'gitlab' } }));
+  repo.write(
+    'agent-review.json',
+    JSON.stringify({ version: 1, host: { kind: 'gitlab', cli: 'glab-not-installed-for-test' } })
+  );
   repo.commit('name the host');
   const gitlab = eligibility();
   assert.equal(gitlab.status, 1);
-  assert.equal(gitlab.error.code, HOST_UNSUPPORTED);
-  assert.match(gitlab.error.message, /chosen by host in agent-review\.json at [0-9a-f]{12}/);
+  assert.equal(gitlab.error.code, HOST_CLI_MISSING);
+  assert.match(
+    gitlab.error.message,
+    /glab-not-installed-for-test is needed to reach GitLab .* glab-not-installed-for-test auth login --hostname gitlab\.example\.com$/
+  );
 });

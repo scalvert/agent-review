@@ -12,7 +12,7 @@
 import { digestOf } from '../digest.ts';
 import { matchPaths } from '../glob.ts';
 import { isOneOf } from '../one-of.ts';
-import type { MergeRule, MergeSettings } from '../policy/defaults.ts';
+import { HOST_KINDS, type MergeRule, type MergeSettings } from '../policy/defaults.ts';
 import type { BranchTip } from '../policy/trust.ts';
 import type { Reason } from '../workflow/errors.ts';
 import type {
@@ -169,6 +169,14 @@ export interface Eligibility {
   provenance: EligibilityProvenance;
 }
 
+/**
+ * Whether facts came from the harness reading a code host itself, rather
+ * than from a file or a caller. Only those make a real decision.
+ * @param source The facts' source, such as "github", "gitlab" or "file".
+ * @returns Whether it is a code host's kind.
+ */
+export const isFetchedSource = (source: string): boolean => isOneOf(HOST_KINDS, source);
+
 // Dispositions that say a reported finding is not a problem for this head.
 const CLEARED = new Set(['wrong', 'intended', 'not-worth-it']);
 
@@ -284,9 +292,10 @@ export function evaluateEligibility({
       approvals: facts.approvals ?? null,
     },
     factsDigest: digestOf(facts),
-    // Where the facts came from: "github" when the harness fetched them,
-    // otherwise whatever the caller said (a file is "file"). Only fetched
-    // facts make a real decision; anything else is a simulation.
+    // Where the facts came from: the host's kind ("github" or "gitlab") when
+    // the harness fetched them, otherwise whatever the caller said (a file
+    // is "file"). Only fetched facts make a real decision; anything else is
+    // a simulation.
     factsSource: facts.source ?? 'caller',
     rule: null,
   };
