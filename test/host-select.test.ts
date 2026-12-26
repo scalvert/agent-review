@@ -29,7 +29,7 @@ import {
 } from '../src/cli/host.ts';
 import { POLICY_INVALID } from '../src/index.ts';
 import type { HostSettings, PolicyError } from '../src/index.ts';
-import { gitRepo, stateRoot } from './helpers.ts';
+import { CLI, STRIP_TYPES, gitRepo, stateRoot } from './helpers.ts';
 
 const TIP = 'a'.repeat(40);
 const USER_PATH = '/home/me/.config/ptal/config.json';
@@ -357,8 +357,6 @@ test('chooseHost reads the remote, the user configuration and the policy at the 
   );
 });
 
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
-
 test('eligibility check --pr refuses before calling a host it cannot choose or reach', () => {
   const repo = gitRepo();
   repo.git('remote', 'add', 'origin', 'git@gitlab.example.com:team/app.git');
@@ -371,9 +369,10 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
     delete environment.PTAL_ACTOR;
     delete environment.AGENT_REVIEW_ACTOR;
     const r = spawnSync(
-      'node',
+      process.execPath,
       [
-        BIN,
+        ...STRIP_TYPES,
+        CLI,
         'eligibility',
         'check',
         '--repo',

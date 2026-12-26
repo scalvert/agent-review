@@ -2,12 +2,10 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gitRepo, stateRoot, finding } from './helpers.ts';
-
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
+import { CLI, STRIP_TYPES, gitRepo, stateRoot, finding } from './helpers.ts';
 
 /**
  * Options for one command: the actor (null for none), and standard input.
@@ -54,9 +52,10 @@ function cli(
     delete environment.PTAL_ACTOR;
     delete environment.AGENT_REVIEW_ACTOR;
     const r = spawnSync(
-      'node',
+      process.execPath,
       [
-        BIN,
+        ...STRIP_TYPES,
+        CLI,
         ...cliArguments,
         '--state',
         state,
@@ -559,7 +558,9 @@ test('usage errors exit 2; refused steps exit 1 with JSON', () => {
   assert.equal(run(['review', 'start', ...K, '--bogus']).status, 2);
   assert.equal(run(['review', 'run', ...K, '--status', 'ok']).status, 2, '--slot missing');
   assert.equal(run(['nonsense']).status, 2);
-  const help = spawnSync('node', [BIN, '--help'], { encoding: 'utf8' });
+  const help = spawnSync(process.execPath, [...STRIP_TYPES, CLI, '--help'], {
+    encoding: 'utf8',
+  });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /review start/);
 });
@@ -688,15 +689,4 @@ test("the default target is the remote's default branch when there is one", () =
     run(['review', 'status', ...K], { actor: null }).json.rounds[1].binding.target.ref,
     'origin/main'
   );
-});
-
-test('the bin works through a symlink, as npm installs it, under either name', () => {
-  const directory = mkdtempSync(path.join(tmpdir(), 'bin-'));
-  for (const name of ['ptal', 'agent-review']) {
-    const link = path.join(directory, name);
-    symlinkSync(BIN, link);
-    const r = spawnSync('node', [link, '--help'], { encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /Usage: ptal/);
-  }
 });

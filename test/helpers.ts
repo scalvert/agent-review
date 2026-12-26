@@ -3,9 +3,24 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gitAdapter } from '../src/adapters/git.ts';
 
 const DEFAULT_POLICY = { version: 1 };
+
+/**
+ * The command line's source. Tests run it, not the build in dist/, so they
+ * check the code as it is now without a build first. `npm run test:package`
+ * checks the built bin as npm installs it.
+ */
+export const CLI = fileURLToPath(new URL('../src/cli/main.ts', import.meta.url));
+
+/**
+ * Node options that run a TypeScript file by stripping its types. The flag is
+ * the default from Node 22.18 on; --no-warnings keeps stderr to the program's
+ * own output, which the tests parse.
+ */
+export const STRIP_TYPES = ['--experimental-strip-types', '--no-warnings'];
 
 /**
  * A git repository, helpers to change it, and the feature head.

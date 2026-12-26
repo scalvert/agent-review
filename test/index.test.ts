@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import * as api from '../src/index.ts';
+import { STRIP_TYPES } from './helpers.ts';
 
 // The parts of package.json these tests read.
 interface PackageJson {
@@ -66,9 +67,10 @@ test('importing the CLI runs nothing, even from a script named like the bin', ()
   const r = spawnSync(
     process.execPath,
     [
+      ...STRIP_TYPES,
       '--input-type=module',
       '-e',
-      `await import(${JSON.stringify(new URL('../dist/cli/run.js', import.meta.url).href)});`,
+      `await import(${JSON.stringify(new URL('../src/cli/run.ts', import.meta.url).href)});`,
       'review',
       'next',
     ],

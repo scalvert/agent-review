@@ -37,10 +37,9 @@ import { npmDependencyChanges } from '../src/adapters/npm.ts';
 import { githubFacts } from '../src/adapters/github.ts';
 import { gitlabAdapter } from '../src/adapters/gitlab.ts';
 import { gitlabRecordings, recordedGlab } from './gitlab-recorded.ts';
-import { gitRepo, stateRoot } from './helpers.ts';
+import { CLI, STRIP_TYPES, gitRepo, stateRoot } from './helpers.ts';
 import { next } from '../src/index.ts';
 
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
 const POLICY: Record<string, unknown> = JSON.parse(
   readFileSync(new URL('../examples/dependabot-patch.json', import.meta.url), 'utf8')
 );
@@ -530,8 +529,8 @@ test('the CLI: eligibility check and merge dry-run from facts files, with a rech
   writeFileSync(later, JSON.stringify({ ...facts, head: 'c'.repeat(40) }));
   const cli = (...cliArguments: string[]) =>
     spawnSync(
-      'node',
-      [BIN, ...cliArguments, '--repo', REF.repo, '--key', REF.key, '--state', root],
+      process.execPath,
+      [...STRIP_TYPES, CLI, ...cliArguments, '--repo', REF.repo, '--key', REF.key, '--state', root],
       { encoding: 'utf8' }
     );
   const check = cli('eligibility', 'check', '--facts', now, '--text');

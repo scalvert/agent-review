@@ -7,7 +7,7 @@ Read [AGENTS.md](AGENTS.md) for the layout and the rules. They apply to people a
 ```sh
 npm ci                  # install
 npm run build           # build dist/ with tsup
-npm test                # build, then run the Vitest tests
+npm test                # run the Vitest tests against the source
 npm run typecheck       # tsc --noEmit
 npm run lint            # ESLint (npm run lint:fix to fix)
 npm run format:check    # Prettier (npm run format to rewrite)

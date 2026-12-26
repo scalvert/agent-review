@@ -42,7 +42,7 @@ import type {
 import { repoWorkState } from '../src/adapters/git.ts';
 import { pullState } from '../src/adapters/github.ts';
 import { acquire, release } from '../src/core/store/lock.ts';
-import { gitRepo } from './helpers.ts';
+import { CLI, STRIP_TYPES, gitRepo } from './helpers.ts';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -640,7 +640,6 @@ test('pullState: merged, closed, open, a branch key, and a failed lookup', () =>
   assert.deepEqual(failed, { state: 'unknown', reason: 'gh api: HTTP 404' });
 });
 
-const BIN = new URL('../dist/cli/main.js', import.meta.url).pathname;
 /**
  * Runs the command line against a state root, without the developer's own actor.
  * @param state The state root.
@@ -659,9 +658,10 @@ function cli(
   delete environment.PTAL_ACTOR;
   delete environment.AGENT_REVIEW_ACTOR;
   const r = spawnSync(
-    'node',
+    process.execPath,
     [
-      BIN,
+      ...STRIP_TYPES,
+      CLI,
       ...cliArguments,
       '--state',
       state,
