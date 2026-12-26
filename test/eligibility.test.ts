@@ -2,7 +2,6 @@
 // each test breaks exactly one fact and checks the exact reason.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -37,7 +36,7 @@ import { npmDependencyChanges } from '../src/adapters/npm.ts';
 import { githubFacts } from '../src/adapters/github.ts';
 import { gitlabAdapter } from '../src/adapters/gitlab.ts';
 import { gitlabRecordings, recordedGlab } from './gitlab-recorded.ts';
-import { CLI, STRIP_TYPES, gitRepo, stateRoot } from './helpers.ts';
+import { gitRepo, runCli, stateRoot } from './helpers.ts';
 import { next } from '../src/index.ts';
 
 const POLICY: Record<string, unknown> = JSON.parse(
@@ -528,11 +527,7 @@ test('the CLI: eligibility check and merge dry-run from facts files, with a rech
   writeFileSync(now, JSON.stringify(facts));
   writeFileSync(later, JSON.stringify({ ...facts, head: 'c'.repeat(40) }));
   const cli = (...cliArguments: string[]) =>
-    spawnSync(
-      process.execPath,
-      [...STRIP_TYPES, CLI, ...cliArguments, '--repo', REF.repo, '--key', REF.key, '--state', root],
-      { encoding: 'utf8' }
-    );
+    runCli([...cliArguments, '--repo', REF.repo, '--key', REF.key, '--state', root]);
   const check = cli('eligibility', 'check', '--facts', now, '--text');
   assert.equal(check.status, 0, check.stderr);
   assert.equal(
