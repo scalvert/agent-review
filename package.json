@@ -77,6 +77,6 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
-    "commander": "^12.1.0"
+    "commander": "^15.1.0"
   }
 }
