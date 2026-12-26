@@ -183,7 +183,7 @@ export function createLogFormatter(options: LogFormatterOptions): LogFormatter {
       inSummary = true;
       return ["", style(["bold", "magenta"], `━━ Run started ${when} ━━`)];
     }
-    if (inSummary && /^ {2}\w[\w ]*: /.test(line)) return [style("dim", line)];
+    if (inSummary && /^ {2}\w[\w ]*: /.test(line)) return block("phase", [style("dim", line)]);
     match = /^Iteration (\d+)\/(\d+)$/.exec(line);
     if (match) {
       inSummary = false;

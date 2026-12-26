@@ -117,3 +117,11 @@ test('with a clock, the first line of each new block shows the time', () => {
   assert.equal(out[2], '');
   assert.match(out[3] ?? '', /^<dim>10:43:35<\/> <yellow>Bash/);
 });
+
+test("with a clock, the run's summary lines line up with the rest", () => {
+  const out = format(
+    ['--- Run started: 2026-12-26T18:05:21.000Z ---', 'Sandcastle Run', '  Agent: review-pr-74'],
+    () => undefined
+  );
+  assert.equal(out.at(-1), '         <dim>  Agent: review-pr-74</>');
+});
