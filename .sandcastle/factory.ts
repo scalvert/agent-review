@@ -179,6 +179,24 @@ function checkedOutElsewhere(branch: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Deletes the local `branch` when it holds no commits beyond main, along with
+ * the Sandcastle worktree that has it checked out. Sandcastle reuses a branch
+ * that exists instead of cutting a new one, so a run the agent refused (say,
+ * because a dependency had not merged yet) would otherwise leave every retry
+ * on the main of that earlier run. The branch has no work of its own to lose;
+ * its worktree holds at most what the sandbox's `npm install` changed.
+ */
+function dropEmptyBranch(branch: string) {
+  if (spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0) return;
+  git(["fetch", "--quiet", "origin", "main"]);
+  if (git(["rev-list", "--count", `origin/main..${branch}`]) !== "0") return;
+  const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", branch);
+  if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
+  git(["branch", "-D", branch]);
+  console.log(`Deleted ${branch}: it had no commits beyond main, so the run starts from the current main.`);
+}
+
 /** Writes the failed jobs' logs of the pull request's latest run as feedback for the implementer. */
 function writeCiFeedback(pr: PullRequest): string {
   const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
@@ -220,6 +238,7 @@ async function build(issue: Issue): Promise<Outcome> {
 
   let pr = openPullRequest(branch);
   if (!pr) {
+    dropEmptyBranch(branch);
     if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main"]) !== 0) {
       return needsHuman(issue.number, "the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
     }
