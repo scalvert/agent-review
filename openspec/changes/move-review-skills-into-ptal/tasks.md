@@ -40,10 +40,10 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 7. The three skills
 
-- [ ] 7.1 Write `skills/self-review/SKILL.md` and `skills/code-review/SKILL.md` from the reference text in group 1, cut down to the `review next` loop, running the second family with `codex exec`, the lens and decision files, the handoff to a person, and what each skill may change. Verify: each skill names only commands that exist (task 7.4).
-- [ ] 7.2 Write `skills/address-review-comments/SKILL.md` on `ptal threads list`, `threads reply` and `threads resolve`. Verify: as in 7.1.
-- [ ] 7.3 Add `skills` to `files` in `package.json`. Verify: `npm pack --dry-run` lists the three SKILL.md files.
-- [ ] 7.4 Add the tests that the lens copies match, that `decisions.md` matches the harness's decision kinds, and that every `ptal` command and flag in a SKILL.md exists in the CLI. Verify: each test fails when its condition is broken on purpose, then passes.
+- [x] 7.1 Write `skills/self-review/SKILL.md` and `skills/code-review/SKILL.md` from the reference text in group 1, cut down to the `review next` loop, running the second family with `codex exec`, the lens and decision files, the handoff to a person, and what each skill may change. Verify: each skill names only commands that exist (task 7.4).
+- [x] 7.2 Write `skills/address-review-comments/SKILL.md` on `ptal threads list`, `threads reply` and `threads resolve`. Verify: as in 7.1.
+- [x] 7.3 Add `skills` to `files` in `package.json`. Verify: `npm pack --dry-run` lists the three SKILL.md files.
+- [x] 7.4 Add the tests that the lens copies match, that `decisions.md` matches the harness's decision kinds, and that every `ptal` command and flag in a SKILL.md exists in the CLI. Verify: each test fails when its condition is broken on purpose, then passes.
 
 ## Workflow follow-up
 

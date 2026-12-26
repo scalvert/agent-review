@@ -44,11 +44,17 @@ try {
   );
   const tarball = path.join(work, packed.filename);
 
-  const allowed = ['dist/', 'schema/', 'LICENSE', 'README.md', 'package.json'];
-  const stray = packed.files
-    .map((f) => f.path)
-    .filter((p) => allowed.every((a) => (a.endsWith('/') ? !p.startsWith(a) : p !== a)));
+  const packedPaths = packed.files.map((f) => f.path);
+  const allowed = ['dist/', 'schema/', 'skills/', 'LICENSE', 'README.md', 'package.json'];
+  const stray = packedPaths.filter((p) =>
+    allowed.every((a) => (a.endsWith('/') ? !p.startsWith(a) : p !== a))
+  );
   if (stray.length > 0) throw new Error(`the package includes unexpected files: ${stray}`);
+
+  const skills = ['self-review', 'code-review', 'address-review-comments'];
+  const missing = skills.map((s) => `skills/${s}/SKILL.md`).filter((p) => !packedPaths.includes(p));
+  if (missing.length > 0) throw new Error(`the package is missing skills: ${missing}`);
+  console.log('ok skills');
 
   const project = path.join(work, 'project');
   mkdirSync(project);
