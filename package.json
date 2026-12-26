@@ -49,6 +49,7 @@
     "test:watch": "vitest",
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
+    "factory:watch": "tsx .sandcastle/watch.ts",
     "review-pr": "tsx .sandcastle/review.ts",
     "review:smoke": "tsx scripts/review/smoke.ts",
     "typecheck": "tsc --noEmit",
