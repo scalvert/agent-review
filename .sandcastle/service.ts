@@ -1,0 +1,365 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * The factory as a macOS login service. `install.ts` and `supervise.ts` are
+ * thin entry points over these functions, which take every command they run
+ * from an injected runner, so the tests can check them without `launchctl`,
+ * `caffeinate` or GitHub.
+ */
+
+/** The LaunchAgent's label, also the plist's file name without `.plist`. */
+export const SERVICE_LABEL = "dev.ptal.factory";
+
+/** The script the supervisor runs for each pass, relative to the clone. */
+export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
+
+/**
+ * Files whose change means the running supervisor is out of date. The
+ * supervisor loads them once, so it exits after a good pass of a version that
+ * changed them, and launchd starts it again on the new code.
+ */
+export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts"];
+
+/** What a command printed and how it exited. */
+export interface CommandResult {
+  /** The exit status, or null when a signal ended the command. */
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+/** Options for one command. */
+export interface RunOptions {
+  /** The directory to run the command in. */
+  cwd?: string;
+  /** Passes the command's output through to this process's output instead of capturing it. */
+  inherit?: boolean;
+}
+
+/** Runs a command to completion. The real one wraps `spawnSync`; tests pass a fake. */
+export type Runner = (command: string, commandArguments: string[], options?: RunOptions) => CommandResult;
+
+/**
+ * The runner the service uses outside tests.
+ * @param command The program to run.
+ * @param commandArguments Its arguments.
+ * @param options The directory to run in, and whether to pass the output through.
+ * @returns How the command exited and what it printed.
+ */
+export const commandRunner: Runner = (command, commandArguments, options = {}) => {
+  const result = spawnSync(command, commandArguments, {
+    encoding: "utf8",
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    stdio: options.inherit ? "inherit" : "pipe",
+  });
+  return {
+    status: result.error ? 127 : result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.error ? result.error.message : (result.stderr ?? ""),
+  };
+};
+
+/** Where the service keeps its clone, state, log and plist. */
+export interface ServicePaths {
+  /** The directory that holds the clone and the version files. */
+  root: string;
+  /** The factory's own clone of the repository. */
+  clone: string;
+  /** Holds the last commit that finished a pass before an update. */
+  good: string;
+  /** Holds the commit that failed its first pass, so the service does not move to it again. */
+  bad: string;
+  /** Holds the commit to fall back to while a new version runs its first pass. */
+  trial: string;
+  /** The log launchd writes the service's output to. */
+  log: string;
+  /** The LaunchAgent's plist. */
+  plist: string;
+}
+
+/**
+ * The service's paths under a home directory.
+ * @param home The user's home directory.
+ * @returns The paths.
+ */
+export function servicePaths(home: string): ServicePaths {
+  const root = path.join(home, ".local", "share", "ptal-factory");
+  return {
+    root,
+    clone: path.join(root, "agent-review"),
+    good: path.join(root, "good"),
+    bad: path.join(root, "bad"),
+    trial: path.join(root, "trial"),
+    log: path.join(home, "Library", "Logs", "ptal-factory.log"),
+    plist: path.join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`),
+  };
+}
+
+const escapeXml = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+/**
+ * The LaunchAgent's plist. launchd starts the supervisor at login and, through
+ * `KeepAlive`, again whenever it exits, with both output streams in one log.
+ * @param paths The service's paths.
+ * @param searchPath The `PATH` the service runs with. launchd's default finds neither npm nor gh.
+ * @returns The plist's XML.
+ */
+export function launchAgentPlist(paths: ServicePaths, searchPath: string): string {
+  const string = (value: string) => `<string>${escapeXml(value)}</string>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  ${string(SERVICE_LABEL)}
+  <key>ProgramArguments</key>
+  <array>
+    ${string("/usr/bin/env")}
+    ${string("npm")}
+    ${string("run")}
+    ${string("--silent")}
+    ${string("factory:service")}
+  </array>
+  <key>WorkingDirectory</key>
+  ${string(paths.clone)}
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    ${string(searchPath)}
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  ${string(paths.log)}
+  <key>StandardErrorPath</key>
+  ${string(paths.log)}
+</dict>
+</plist>
+`;
+}
+
+/**
+ * The `PATH` to give the service: the installer's own, without the
+ * `node_modules/.bin` directories npm adds for the checkout it ran from.
+ * @param searchPath The installer's `PATH`.
+ * @returns The `PATH` for the plist.
+ */
+export function servicePath(searchPath: string): string {
+  return searchPath
+    .split(":")
+    .filter((entry) => entry && !entry.includes(`node_modules${path.sep}.bin`) && !entry.includes("node-gyp-bin"))
+    .join(":");
+}
+
+function must(result: CommandResult, action: string): string {
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    throw new Error(`${action} failed with status ${result.status}${detail ? `: ${detail}` : "."}`);
+  }
+  return result.stdout.trim();
+}
+
+/** What install and uninstall need from the machine they run on. */
+export interface InstallOptions {
+  /** The user's home directory. */
+  home: string;
+  /** The user's numeric id, for launchd's `gui/<uid>` domain. */
+  uid: number;
+  /** The operating system, as `process.platform` names it. */
+  platform: string;
+  /** Runs `git`, `npm` and `launchctl`. */
+  runner: Runner;
+}
+
+/** The fields install needs beyond {@link InstallOptions}. */
+export interface InstallServiceOptions extends InstallOptions {
+  /** The repository URL to clone the factory's checkout from. */
+  origin: string;
+  /** The installer's `PATH`. */
+  searchPath: string;
+}
+
+function requireMacOs(platform: string) {
+  if (platform !== "darwin") {
+    throw new Error(`The factory service runs on macOS under launchd, and this is ${platform}. Run the factory with \`npm run factory -- --watch\` instead.`);
+  }
+}
+
+const isLoaded = (options: InstallOptions) =>
+  options.runner("launchctl", ["print", `gui/${options.uid}/${SERVICE_LABEL}`]).status === 0;
+
+/**
+ * Makes the factory's clone if it is missing, installs its dependencies,
+ * writes the LaunchAgent and loads it, replacing a loaded copy.
+ * @param options The machine and the repository to install from.
+ * @returns What the installer did, one line per step.
+ */
+export function installService(options: InstallServiceOptions): string[] {
+  requireMacOs(options.platform);
+  const { runner } = options;
+  const paths = servicePaths(options.home);
+  const done: string[] = [];
+
+  if (existsSync(paths.clone)) {
+    const cloneOrigin = must(runner("git", ["-C", paths.clone, "remote", "get-url", "origin"]), `Reading the origin of ${paths.clone}`);
+    if (cloneOrigin !== options.origin) {
+      throw new Error(`${paths.clone} is a clone of ${cloneOrigin}, not ${options.origin}. Move it aside, then run \`npm run factory:install\` again.`);
+    }
+    done.push(`Kept the factory's clone at ${paths.clone}.`);
+  } else {
+    mkdirSync(paths.root, { recursive: true });
+    must(runner("git", ["clone", "--quiet", options.origin, paths.clone]), `Cloning ${options.origin}`);
+    done.push(`Cloned ${options.origin} to ${paths.clone}.`);
+  }
+  must(runner("npm", ["ci", "--silent"], { cwd: paths.clone }), `Installing dependencies in ${paths.clone}`);
+
+  mkdirSync(path.dirname(paths.log), { recursive: true });
+  mkdirSync(path.dirname(paths.plist), { recursive: true });
+  writeFileSync(paths.plist, launchAgentPlist(paths, servicePath(options.searchPath)));
+  done.push(`Wrote ${paths.plist}.`);
+
+  if (isLoaded(options)) {
+    must(runner("launchctl", ["bootout", `gui/${options.uid}/${SERVICE_LABEL}`]), "Stopping the running factory service");
+  }
+  must(runner("launchctl", ["bootstrap", `gui/${options.uid}`, paths.plist]), "Loading the factory service");
+  done.push(`Loaded ${SERVICE_LABEL}. It logs to ${paths.log}.`);
+  return done;
+}
+
+/**
+ * Stops the service and removes its plist. The clone and the log stay, so the
+ * service's history survives an uninstall.
+ * @param options The machine to uninstall from.
+ * @returns What the uninstaller did, one line per step.
+ */
+export function uninstallService(options: InstallOptions): string[] {
+  requireMacOs(options.platform);
+  const paths = servicePaths(options.home);
+  const loaded = isLoaded(options);
+  if (!loaded && !existsSync(paths.plist)) {
+    throw new Error(`The factory service is not installed: launchd has no ${SERVICE_LABEL} and ${paths.plist} does not exist.`);
+  }
+  const done: string[] = [];
+  if (loaded) {
+    must(options.runner("launchctl", ["bootout", `gui/${options.uid}/${SERVICE_LABEL}`]), "Stopping the factory service");
+    done.push(`Stopped ${SERVICE_LABEL}.`);
+  }
+  rmSync(paths.plist, { force: true });
+  done.push(`Removed ${paths.plist}. The clone at ${paths.clone} and the log at ${paths.log} stay.`);
+  return done;
+}
+
+/**
+ * Whether the service moves to the latest main. It moves only when main
+ * changed the factory's own files, because nothing else changes how the
+ * factory runs, and never to a commit that already failed its first pass.
+ * @param current The commit the service runs.
+ * @param latest The commit at the tip of main.
+ * @param changedFiles The files that differ between the two.
+ * @param bad The commit that last failed its first pass, if any.
+ * @returns True when the service should restart on `latest`.
+ */
+export function shouldUpdate(current: string, latest: string, changedFiles: string[], bad: string | undefined): boolean {
+  if (latest === current || latest === bad) return false;
+  return changedFiles.some((file) => file.startsWith(".sandcastle/"));
+}
+
+const readCommit = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim() || undefined : undefined);
+const short = (commit: string) => commit.slice(0, 7);
+
+/** What one pass of the supervisor needs. */
+export interface SuperviseOptions {
+  /** The service's paths. */
+  paths: ServicePaths;
+  /** Runs `git`, `npm` and the factory. */
+  runner: Runner;
+  /** Tells the owner something went wrong that the service worked around. */
+  alert: (message: string) => void;
+  /** Writes a line to the service's log. */
+  log: (message: string) => void;
+}
+
+/**
+ * Runs one factory pass from the clone, then decides which version runs next.
+ *
+ * A version that fails its first pass, as a factory that throws at startup
+ * does, cannot fix itself, so the service goes back to the last good version,
+ * remembers the failed commit and alerts the owner. Otherwise, when main
+ * changed `.sandcastle/`, the service records the commit it ran as the last
+ * good version and checks out main for the next pass.
+ * @param options The paths, runner, alert and log.
+ * @returns "reload" when the supervisor's own files changed and it should
+ *   exit for launchd to start the new code, otherwise "continue".
+ */
+export function supervisePass(options: SuperviseOptions): "continue" | "reload" {
+  const { paths, runner, log } = options;
+  const inClone = { cwd: paths.clone };
+  const git = (gitArguments: string[], action: string) => must(runner("git", gitArguments, inClone), action);
+
+  const current = git(["rev-parse", "HEAD"], "Reading the factory's commit");
+  const fallback = readCommit(paths.trial);
+  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, inherit: true }).status;
+
+  if (fallback) {
+    if (status !== 0) {
+      git(["checkout", "--quiet", "--detach", fallback], `Checking out the last good version ${short(fallback)}`);
+      writeFileSync(paths.bad, `${current}\n`);
+      rmSync(paths.trial, { force: true });
+      options.alert(
+        `The factory at ${short(current)} exited with status ${status} during its first pass. The service went back to ${short(fallback)}, the last good version, and stays there until main changes .sandcastle/ again.`,
+      );
+      return "continue";
+    }
+    rmSync(paths.trial, { force: true });
+    log(`The factory at ${short(current)} finished its first pass.`);
+    const supervisorChanged = git(["diff", "--name-only", fallback, current, "--", ...SUPERVISOR_FILES], "Comparing the supervisor's files");
+    if (supervisorChanged) return "reload";
+  } else if (status !== 0) {
+    log(`The factory pass exited with status ${status}. The next pass retries.`);
+  }
+
+  git(["fetch", "--quiet", "origin", "main"], "Fetching main");
+  const latest = git(["rev-parse", "origin/main"], "Reading main's commit");
+  const changed = git(["diff", "--name-only", current, latest], "Comparing the factory with main").split("\n").filter(Boolean);
+  if (!shouldUpdate(current, latest, changed, readCommit(paths.bad))) return "continue";
+
+  writeFileSync(paths.good, `${current}\n`);
+  git(["checkout", "--quiet", "--detach", latest], `Checking out main at ${short(latest)}`);
+  writeFileSync(paths.trial, `${current}\n`);
+  if (changed.includes("package-lock.json") || changed.includes("package.json")) {
+    must(runner("npm", ["ci", "--silent"], inClone), "Installing the new dependencies");
+  }
+  log(`Main changed .sandcastle/, so the next pass runs ${short(latest)}. The last good version is ${short(current)}.`);
+  return "continue";
+}
+
+/** The part of a child process that {@link keepAwake} uses. */
+export interface AwakeProcess {
+  kill: () => unknown;
+  on: (event: "error", handler: (error: Error) => void) => unknown;
+}
+
+/**
+ * Keeps the Mac from idle sleep until the returned function runs, with
+ * `caffeinate -i -w`, so the assertion also ends if the factory dies first.
+ * Between issues nothing holds it, so the Mac may sleep.
+ * @param spawnProcess Starts a process, as `child_process.spawn` does.
+ * @param pid The factory's process id.
+ * @returns A function that lets the Mac sleep again.
+ */
+export function keepAwake(
+  spawnProcess: (command: string, commandArguments: string[]) => AwakeProcess,
+  pid: number,
+): () => void {
+  const caffeinate = spawnProcess("caffeinate", ["-i", "-w", String(pid)]);
+  // Without caffeinate (off macOS) the factory still runs; the Mac's sleep is not its concern there.
+  caffeinate.on("error", () => {});
+  return () => {
+    caffeinate.kill();
+  };
+}

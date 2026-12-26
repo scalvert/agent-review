@@ -1,0 +1,47 @@
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { commandRunner, servicePaths, supervisePass } from "./service.ts";
+
+/**
+ * The process the LaunchAgent keeps alive (`npm run factory:service`). It runs
+ * one factory pass at a time from the factory's clone, starting a pass at
+ * most once a minute, so a new issue waits at most a minute when the factory
+ * is idle. Between passes it moves to a newer factory, or back to the last
+ * good one; `supervisePass` holds those decisions.
+ */
+const PASS_INTERVAL_MS = 60_000;
+
+const paths = servicePaths(homedir());
+const stamp = () => new Date().toISOString();
+const log = (message: string) => console.log(`${stamp()} ${message}`);
+
+// A macOS notification for now. The status issue (group 6 of the autonomous-factory change) adds a comment.
+const alert = (message: string) => {
+  console.error(`${stamp()} Alert for the owner: ${message}`);
+  commandRunner("osascript", [
+    "-e", "on run argv",
+    "-e", 'display notification (item 1 of argv) with title "ptal factory"',
+    "-e", "end run",
+    message,
+  ]);
+};
+
+if (!existsSync(paths.clone) || realpathSync(process.cwd()) !== realpathSync(paths.clone)) {
+  console.error(`The factory service runs from its own clone, ${paths.clone}, and this is ${process.cwd()}. Install it with \`npm run factory:install\`.`);
+  process.exit(1);
+}
+
+for (;;) {
+  const started = Date.now();
+  try {
+    if (supervisePass({ paths, runner: commandRunner, alert, log }) === "reload") {
+      log("The supervisor changed, so it exits for launchd to start the new one.");
+      process.exit(0);
+    }
+  } catch (error) {
+    // A failed fetch (a network drop) must not stop the service. Its state is on disk, so the next pass picks it up.
+    log(`The service could not finish this pass and retries in a minute: ${(error as Error).message}`);
+  }
+  const rest = PASS_INTERVAL_MS - (Date.now() - started);
+  if (rest > 0) await new Promise((resolve) => setTimeout(resolve, rest));
+}
