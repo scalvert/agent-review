@@ -3,8 +3,9 @@
 // parsed cannot change what people and agents see. They need dist/: `npm test`
 // builds first.
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createBintastic, type BintasticProject } from 'bintastic';
 import { localFacts, openReview } from '../src/index.ts';
 import { npmDependencyChanges } from '../src/adapters/npm.ts';
@@ -82,14 +83,14 @@ interface RunOptions {
 
 /**
  * Runs the bin with exactly these arguments, without the developer's own
- * AGENT_REVIEW_ACTOR.
+ * PTAL_ACTOR or AGENT_REVIEW_ACTOR.
  * @param cliArguments The arguments.
  * @param input Standard input, if any.
  * @returns The exit code and normalized output.
  */
 async function bin(cliArguments: string[], input?: string): Promise<Ran> {
   const r = await runBin(...cliArguments, {
-    env: { AGENT_REVIEW_ACTOR: undefined },
+    env: { PTAL_ACTOR: undefined, AGENT_REVIEW_ACTOR: undefined },
     ...(input !== undefined && { input }),
   });
   return {
@@ -142,7 +143,7 @@ async function ok(cliArguments: string[], options: RunOptions = {}): Promise<str
  */
 function ambiguous(command: string, option: string): string {
   return [
-    `agent-review ${command}: Option '${option}' argument is ambiguous.`,
+    `ptal ${command}: Option '${option}' argument is ambiguous.`,
     `Did you forget to specify the option argument for '${option}'?`,
     `To specify an option argument starting with a dash use '${option}=-XYZ'.`,
   ].join('\n');
@@ -213,7 +214,7 @@ describe('help and usage', () => {
     expect(await bin(['review', 'start', '--help'])).toEqual({
       exitCode: 0,
       stdout: [
-        'agent-review review start: Start a review round bound to the head, merge base and trusted policy, or confirm the current one.',
+        'ptal review start: Start a review round bound to the head, merge base and trusted policy, or confirm the current one.',
         'Options: --target --head --lenses --depth --user-depth --past-cap',
       ].join('\n'),
       stderr: '',
@@ -221,7 +222,7 @@ describe('help and usage', () => {
     expect(await bin(['review', 'advance', '-h'])).toEqual({
       exitCode: 0,
       stdout: [
-        'agent-review review advance: Move from reviewing to verifying, once the panel is complete.',
+        'ptal review advance: Move from reviewing to verifying, once the panel is complete.',
         'Options: (none)',
       ].join('\n'),
       stderr: '',
@@ -232,7 +233,7 @@ describe('help and usage', () => {
     expect(await bin(['review', 'post', '--help'])).toEqual({
       exitCode: 0,
       stdout: [
-        "agent-review review post: Post the report to the host once, as one comment-only review with a comment on each finding's line. Needs actions.post in the trusted policy.",
+        "ptal review post: Post the report to the host once, as one comment-only review with a comment on each finding's line. Needs actions.post in the trusted policy.",
         'Options: --target',
       ].join('\n'),
       stderr: '',
@@ -240,7 +241,7 @@ describe('help and usage', () => {
     expect(await bin(['threads', 'list', '--help'])).toEqual({
       exitCode: 0,
       stdout: [
-        'agent-review threads list: The unresolved review threads on the pull request or merge request --key.',
+        'ptal threads list: The unresolved review threads on the pull request or merge request --key.',
         'Options: --target',
       ].join('\n'),
       stderr: '',
@@ -248,7 +249,7 @@ describe('help and usage', () => {
     expect(await bin(['threads', 'reply', '--help'])).toEqual({
       exitCode: 0,
       stdout: [
-        'agent-review threads reply: Reply to a review thread with the text in --body-file, or - for stdin. Needs actions.post in the trusted policy.',
+        'ptal threads reply: Reply to a review thread with the text in --body-file, or - for stdin. Needs actions.post in the trusted policy.',
         'Options: --thread --body-file --expect-comments --target',
       ].join('\n'),
       stderr: '',
@@ -256,7 +257,7 @@ describe('help and usage', () => {
     expect(await bin(['threads', 'resolve', '-h'])).toEqual({
       exitCode: 0,
       stdout: [
-        'agent-review threads resolve: Resolve a review thread. Needs actions.post in the trusted policy.',
+        'ptal threads resolve: Resolve a review thread. Needs actions.post in the trusted policy.',
         'Options: --thread --expect-comments --target',
       ].join('\n'),
       stderr: '',
@@ -285,7 +286,7 @@ describe('usage errors exit 2 with the reason on stderr', () => {
       exitCode: 2,
       stdout: '',
       stderr:
-        'agent-review review start: --actor is required: human:<name> or agent:<runtime> (or set AGENT_REVIEW_ACTOR)',
+        'ptal review start: --actor is required: human:<name> or agent:<runtime> (or set PTAL_ACTOR)',
     });
   });
 
@@ -293,7 +294,7 @@ describe('usage errors exit 2 with the reason on stderr', () => {
     expect(await run(['review', 'run', ...K, '--status', 'ok'])).toEqual({
       exitCode: 2,
       stdout: '',
-      stderr: 'agent-review review run: --slot is required',
+      stderr: 'ptal review run: --slot is required',
     });
   });
 
@@ -301,8 +302,7 @@ describe('usage errors exit 2 with the reason on stderr', () => {
     expect(await run(['review', 'merge', ...K, '--into', 'F1', '--duplicates', '2'])).toEqual({
       exitCode: 2,
       stdout: '',
-      stderr:
-        'agent-review review merge: --into takes a number as the harness shows it, such as 2, not F1',
+      stderr: 'ptal review merge: --into takes a number as the harness shows it, such as 2, not F1',
     });
   });
 
@@ -310,29 +310,23 @@ describe('usage errors exit 2 with the reason on stderr', () => {
     expect(await run(['review', 'next', ...K, '--json', '--text'], { actor: null })).toEqual({
       exitCode: 2,
       stdout: '',
-      stderr: 'agent-review review next: use --json or --text, not both',
+      stderr: 'ptal review next: use --json or --text, not both',
     });
   });
 
   test('an unknown option, a missing value or a stray argument names the command', async () => {
     const start = ['review', 'start', ...K];
     const cases: [string[], string][] = [
-      [[...start, '--bogus'], "agent-review review start: Unknown option '--bogus'"],
-      [
-        [...start, '--lenses'],
-        "agent-review review start: Option '--lenses <value>' argument missing",
-      ],
+      [[...start, '--bogus'], "ptal review start: Unknown option '--bogus'"],
+      [[...start, '--lenses'], "ptal review start: Option '--lenses <value>' argument missing"],
       [
         [...start, 'stray'],
-        "agent-review review start: Unexpected argument 'stray'. This command does not take positional arguments",
+        "ptal review start: Unexpected argument 'stray'. This command does not take positional arguments",
       ],
-      [[...start, '--reason', 'x'], "agent-review review start: Unknown option '--reason'"],
+      [[...start, '--reason', 'x'], "ptal review start: Unknown option '--reason'"],
       [['review', 'run', ...K, '--reason', '--json'], ambiguous('review run', '--reason')],
       [['gc', '--idle-days', '-1'], ambiguous('gc', '--idle-days')],
-      [
-        ['gc', '--idle-days=-1'],
-        'agent-review gc: --idle-days takes a whole number of days, got "-1"',
-      ],
+      [['gc', '--idle-days=-1'], 'ptal gc: --idle-days takes a whole number of days, got "-1"'],
     ];
     for (const [cliArguments, stderr] of cases) {
       expect(await bin(cliArguments), cliArguments.join(' ')).toEqual({
@@ -573,4 +567,39 @@ describe('a refused step exits 1 with its reason', () => {
     expect(r.stdout).toBe('');
     expect(r.stderr).toMatchSnapshot();
   });
+});
+
+// The package installs the same program as ptal and, for one release, as
+// agent-review. Each name is linked the way npm links a bin and run through
+// bintastic; each prints what the built bin prints.
+describe('both command names run the same program', () => {
+  const built = fileURLToPath(new URL('../dist/cli/main.js', import.meta.url));
+  for (const name of ['ptal', 'agent-review']) {
+    test(`${name} runs, and its output is the built bin's`, async () => {
+      useRepo();
+      const start = await run(['review', 'start', ...K, '--head', 'feature']);
+      expect(start.exitCode, start.stderr).toBe(0);
+      const next = ['review', 'next', ...K, '--state', current.state, '--cwd', current.repo.dir];
+      const expected = { help: await bin(['--help']), next: await bin(next) };
+
+      const named = createBintastic({
+        binPath: (project: BintasticProject) => path.join(project.baseDir, 'bin', name),
+      });
+      const project = await named.setupProject();
+      try {
+        mkdirSync(path.join(project.baseDir, 'bin'));
+        symlinkSync(built, path.join(project.baseDir, 'bin', name));
+        const environment = { env: { PTAL_ACTOR: undefined, AGENT_REVIEW_ACTOR: undefined } };
+        const help = await named.runBin('--help', environment);
+        expect(help.exitCode).toBe(0);
+        expect(String(help.stdout)).toBe(expected.help.stdout);
+        const r = await named.runBin(...next, environment);
+        expect(r.exitCode, String(r.stderr)).toBe(0);
+        expect(String(r.stderr)).toBe('');
+        expect(normalizeOutput(String(r.stdout))).toBe(expected.next.stdout);
+      } finally {
+        named.teardownProject();
+      }
+    });
+  }
 });

@@ -48,9 +48,10 @@ function cli(
    * @returns The exit status, the parsed JSON output if any, and the raw output.
    */
   return (cliArguments, { actor = 'agent:test', input } = {}) => {
-    // A hermetic environment: the developer's own AGENT_REVIEW_ACTOR must not
-    // change what these tests see.
+    // A hermetic environment: the developer's own PTAL_ACTOR or
+    // AGENT_REVIEW_ACTOR must not change what these tests see.
     const environment = { ...process.env };
+    delete environment.PTAL_ACTOR;
     delete environment.AGENT_REVIEW_ACTOR;
     const r = spawnSync(
       'node',
@@ -414,7 +415,7 @@ test('merge and link take numbers on the command line, and refuse an internal ke
 });
 
 test('a person takes over: an agent cannot accept a gap or resolve an escalation, a person can, and the agent resumes', () => {
-  const repo = gitRepo({ version: 1, escalation: { paths: ['agent-review.json', 'src/**'] } });
+  const repo = gitRepo({ version: 1, escalation: { paths: ['ptal.json', 'src/**'] } });
   const run = cli(repo, stateRoot());
   run(['review', 'start', ...K, '--head', 'feature', '--lenses', 'tests']);
   run([
@@ -689,11 +690,13 @@ test("the default target is the remote's default branch when there is one", () =
   );
 });
 
-test('the bin works through a symlink, as npm installs it', () => {
+test('the bin works through a symlink, as npm installs it, under either name', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'bin-'));
-  const link = path.join(directory, 'agent-review');
-  symlinkSync(BIN, link);
-  const r = spawnSync('node', [link, '--help'], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Usage: agent-review/);
+  for (const name of ['ptal', 'agent-review']) {
+    const link = path.join(directory, name);
+    symlinkSync(BIN, link);
+    const r = spawnSync('node', [link, '--help'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /Usage: ptal/);
+  }
 });

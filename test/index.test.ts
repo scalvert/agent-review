@@ -6,6 +6,7 @@ import * as api from '../src/index.ts';
 
 // The parts of package.json these tests read.
 interface PackageJson {
+  name: string;
   version: string;
   bin: Record<string, string>;
   exports: Record<string, { types: string; import: string }>;
@@ -48,9 +49,14 @@ test('every exported entry point loads', async () => {
   assert.equal(typeof cli.main, 'function', 'consumers run the CLI in process');
 });
 
-test('the bin is built from the bin source', () => {
-  assert.equal(packageJson.bin['agent-review'], 'dist/cli/main.js');
-  assert.equal(sourceOf(`./${packageJson.bin['agent-review']}`), '../src/cli/main.ts');
+test('both bins, ptal and the older agent-review, are built from the bin source', () => {
+  assert.equal(packageJson.name, 'ptal');
+  assert.equal('private' in packageJson, false, 'the package is published as ptal');
+  assert.deepEqual(Object.keys(packageJson.bin), ['ptal', 'agent-review']);
+  for (const name of ['ptal', 'agent-review']) {
+    assert.equal(packageJson.bin[name], 'dist/cli/main.js', name);
+    assert.equal(sourceOf(`./${packageJson.bin[name]}`), '../src/cli/main.ts', name);
+  }
 });
 
 test('importing the CLI runs nothing, even from a script named like the bin', () => {

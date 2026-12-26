@@ -18,6 +18,7 @@ import { isOneOf } from '../one-of.ts';
 import { resolveDepth } from '../policy/depth.ts';
 import { applyOverrides } from '../policy/overrides.ts';
 import { CATEGORIES } from '../policy/defaults.ts';
+import type { PolicyWarning } from '../policy/load.ts';
 import { trustedPolicy } from '../policy/trust.ts';
 import { CONFLICT, errorCode } from '../store/errors.ts';
 import { openLog, type EventLog } from '../store/event-log.ts';
@@ -112,6 +113,8 @@ export interface StartInput extends Caller {
   userDepth?: string | null | undefined;
   suggestedDepth?: string | undefined;
   pastCap?: boolean | undefined;
+  // Told of each warning about the legacy policy file.
+  warn?: ((warning: PolicyWarning) => void) | undefined;
 }
 
 /**
@@ -643,6 +646,7 @@ export function openReview(
    * @param input.pastCap Whether a person goes past the round cap.
    * @param input.actor Who calls: human:<name> or agent:<runtime>.
    * @param input.opId The operation's ID, which makes a retry safe.
+   * @param input.warn Told of each warning about the legacy policy file.
    * @returns The result.
    */
   function start({
@@ -657,9 +661,10 @@ export function openReview(
     pastCap = false,
     actor,
     opId,
+    warn,
   }: StartInput): Mutation {
     checkActor(actor);
-    const tp = trustedPolicy({ git, targetRef, head });
+    const tp = trustedPolicy({ git, targetRef, head, warn });
     const resolved = applyOverrides(tp.trusted, overrides ?? {}, { source: 'overrides' });
     const policy = resolved.policy;
     const mergeBase = git.mergeBase(tp.target.commit, tp.head);

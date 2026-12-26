@@ -4,6 +4,7 @@
 // policy file changed, the digest changes, and the check blocks.
 import type { GitAdapter } from '../git.ts';
 import { applyOverrides } from '../policy/overrides.ts';
+import type { PolicyWarning } from '../policy/load.ts';
 import { trustedPolicy, type BranchTip } from '../policy/trust.ts';
 import type { Round } from '../workflow/reducer.ts';
 
@@ -48,6 +49,7 @@ function overridesOf(round: Pick<Round, 'policy'>): Settings {
  * @param input.round The round.
  * @param input.targetRef The target ref.
  * @param input.head The head.
+ * @param input.warn Told of each warning about the legacy policy file.
  * @returns The target, head, merge base and trusted policy digest.
  */
 export function localFacts({
@@ -55,13 +57,15 @@ export function localFacts({
   round,
   targetRef,
   head,
+  warn,
 }: {
   git: GitAdapter;
   round: Pick<Round, 'policy'>;
   targetRef: string;
   head: string;
+  warn?: ((warning: PolicyWarning) => void) | undefined;
 }): LocalFacts {
-  const tp = trustedPolicy({ git, targetRef, head });
+  const tp = trustedPolicy({ git, targetRef, head, warn });
   const resolved = applyOverrides(tp.trusted, overridesOf(round), { source: 'round overrides' });
   return {
     target: tp.target,

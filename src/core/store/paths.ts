@@ -35,8 +35,10 @@ export interface ReviewPaths {
 }
 
 /**
- * The portable default state root: AGENT_REVIEWS_STATE_DIR, else
- * agent-reviews under the XDG state directory.
+ * The portable default state root: PTAL_STATE_DIR, else the older
+ * AGENT_REVIEWS_STATE_DIR, else ptal under the XDG state directory. It never
+ * copies state; the command line copies an older agent-reviews directory on
+ * its first run.
  * @param environment The environment to read.
  * @param home The home directory.
  * @returns The state root.
@@ -45,11 +47,9 @@ export function defaultStateRoot(
   environment: Record<string, string | undefined> = process.env,
   home: string = homedir()
 ): string {
-  if (environment.AGENT_REVIEWS_STATE_DIR) return environment.AGENT_REVIEWS_STATE_DIR;
-  return path.join(
-    environment.XDG_STATE_HOME || path.join(home, '.local', 'state'),
-    'agent-reviews'
-  );
+  const explicit = environment.PTAL_STATE_DIR || environment.AGENT_REVIEWS_STATE_DIR;
+  if (explicit) return explicit;
+  return path.join(environment.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ptal');
 }
 
 /**

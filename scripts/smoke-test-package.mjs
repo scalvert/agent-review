@@ -37,7 +37,7 @@ for (const file of builtFiles) {
   }
 }
 
-const work = mkdtempSync(path.join(tmpdir(), 'agent-review-package-'));
+const work = mkdtempSync(path.join(tmpdir(), 'ptal-package-'));
 try {
   const [packed] = JSON.parse(
     run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', work], root)
@@ -58,9 +58,12 @@ try {
   );
   run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', tarball], project);
 
-  const help = run(path.join(project, 'node_modules', '.bin', 'agent-review'), ['--help'], project);
-  if (!/Usage: agent-review/.test(help)) throw new Error(`unexpected --help output:\n${help}`);
-  console.log('ok bin: agent-review --help');
+  // Both command names: ptal, and agent-review for one release.
+  for (const name of Object.keys(packageJson.bin)) {
+    const help = run(path.join(project, 'node_modules', '.bin', name), ['--help'], project);
+    if (!/Usage: ptal/.test(help)) throw new Error(`unexpected ${name} --help output:\n${help}`);
+    console.log(`ok bin: ${name} --help`);
+  }
 
   for (const subpath of Object.keys(packageJson.exports)) {
     const specifier = path.posix.join(packageJson.name, subpath);

@@ -1,6 +1,10 @@
-// agent-review: the review harness on the command line. People and agents
-// run the same commands. Output is JSON, unless stdout is a terminal or
-// --text is given; --json forces JSON.
+// ptal: the review harness on the command line. People and agents run the
+// same commands. Output is JSON, unless stdout is a terminal or --text is
+// given; --json forces JSON. The package also installs it as agent-review,
+// its name before the rename, for one release.
+//
+// Older names still work, each with one warning on stderr: the policy file
+// agent-review.json, AGENT_REVIEW_ACTOR and AGENT_REVIEWS_STATE_DIR.
 //
 // This module has no side effects, so a consumer can bundle it and call
 // main() itself. The bin is main.ts. A refused step prints
@@ -11,6 +15,7 @@
 // and every usage error keep the wording they had before commander, so what
 // people and agents see does not change.
 import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { Command, CommanderError, type Option, type ParseOptionsResult } from 'commander';
 import { gitAdapter, repoWorkState, type LocalGit } from '../adapters/git.ts';
 import { errorCode } from '../core/store/errors.ts';
@@ -35,8 +40,8 @@ import {
   parsePolicy,
   publicState,
   trustedPolicy,
-  POLICY_FILE,
 } from '../index.ts';
+import { migratePolicyFile } from './migrate.ts';
 import {
   renderEligibility,
   renderError,
@@ -187,6 +192,10 @@ interface Helpers {
   facts: (file: string | undefined) => EligibilityFacts;
   host: (target: string) => HostAdapter;
   text: (path: string) => string;
+  // Prints a warning on stderr, once per run.
+  warn: (message: string) => void;
+  // The same, for a policy warning.
+  policyWarn: (warning: { message: string }) => void;
 }
 
 /**
@@ -266,6 +275,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         pastCap: o['past-cap'] === true,
         actor: h.actor(),
         opId: o['op-id'],
+        warn: h.policyWarn,
       }),
   },
   'review run': {
@@ -450,6 +460,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         host: () => h.host(h.target(o.target)),
         actor: h.actor(),
         opId: o['op-id'],
+        warn: h.policyWarn,
       }),
   },
   'threads list': {
@@ -482,7 +493,7 @@ const COMMANDS: Record<string, CommandSpec> = {
       const body = h.text(file).trim();
       if (!body) throw new UsageError(`${file}: the reply is empty`);
       const target = h.target(o.target);
-      checkPostAllowed(h.git(), target, 'the reply');
+      checkPostAllowed(h.git(), target, 'the reply', h.policyWarn);
       const host = h.host(target);
       checkThread(host, change, thread, expected, 'the reply');
       host.reply(change, thread, body);
@@ -503,7 +514,7 @@ const COMMANDS: Record<string, CommandSpec> = {
       const expected = expectComments(o);
       const actor = h.actor();
       const target = h.target(o.target);
-      checkPostAllowed(h.git(), target, 'the resolution');
+      checkPostAllowed(h.git(), target, 'the resolution', h.policyWarn);
       const host = h.host(target);
       checkThread(host, change, thread, expected, 'the resolution');
       host.resolve(change, thread);
@@ -669,7 +680,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         git: h.git(),
         targetRef: h.target(o.target),
         head: o.head ?? 'HEAD',
-        path: POLICY_FILE,
+        warn: h.policyWarn,
       });
       return {
         valid: true,
@@ -681,6 +692,13 @@ const COMMANDS: Record<string, CommandSpec> = {
         escalations: t.escalations,
       };
     },
+  },
+  migrate: {
+    summary:
+      'Rename agent-review.json to ptal.json with git mv. The rename is staged, not committed.',
+    options: {},
+    noRef: true,
+    run: (o) => migratePolicyFile(o.cwd ?? process.cwd()),
   },
 };
 
@@ -796,12 +814,12 @@ function readJson(path: string): unknown {
  * @returns Every command, with the common options.
  */
 function usage(): string {
-  const lines = ['Usage: agent-review <command> [options]', '', 'Commands:'];
+  const lines = ['Usage: ptal <command> [options]', '', 'Commands:'];
   for (const [name, c] of Object.entries(COMMANDS)) lines.push(`  ${name.padEnd(18)} ${c.summary}`);
   lines.push(
     '',
     'Common options: --repo owner/name --key <pr|branch> --actor human:<name>|agent:<runtime> --state <dir> --cwd <repo dir> --op-id <id>',
-    'The actor can also come from AGENT_REVIEW_ACTOR. Every mutating command needs one.',
+    'The actor can also come from PTAL_ACTOR. Every mutating command needs one.',
     'Output is JSON, or short text at a terminal. --json and --text choose explicitly.'
   );
   return lines.join('\n');
@@ -939,7 +957,7 @@ function program(
   onParse: (name: string) => void,
   onRun: (name: string, spec: CommandSpec, o: Options) => void
 ): Command {
-  const root = quiet(new Command('agent-review'));
+  const root = quiet(new Command('ptal'));
   const groups = new Map<string, Command>();
   for (const [name, spec] of Object.entries(COMMANDS)) {
     const words = name.split(' ');
@@ -1009,7 +1027,7 @@ export function main(argv: readonly unknown[], io: CliIo = {}): number {
     return exitCode;
   } catch (error) {
     if (parsing && error instanceof UsageError) {
-      stderr.write(`agent-review ${parsing}: ${error.message}\n`);
+      stderr.write(`ptal ${parsing}: ${error.message}\n`);
       return 2;
     }
     // No command was named, or it does not exist.
@@ -1050,7 +1068,7 @@ function runCommand(
   try {
     if (o.help) {
       stdout.write(
-        `agent-review ${name}: ${command.summary}\nOptions: ${
+        `ptal ${name}: ${command.summary}\nOptions: ${
           Object.keys(command.options)
             .map((k) => `--${k}`)
             .join(' ') || '(none)'
@@ -1060,16 +1078,31 @@ function runCommand(
     }
     const cwd = o.cwd ?? process.cwd();
     let gitCache: LocalGit | undefined;
+    let rootCache: string | undefined;
+    const warned = new Set<string>();
     const h: Helpers = {
-      root: () => o.state ?? cliStateRoot(environment),
+      warn: (message) => {
+        if (warned.has(message)) return;
+        warned.add(message);
+        stderr.write(`ptal: warning: ${message}\n`);
+      },
+      policyWarn: (warning) => h.warn(warning.message),
+      // --state, else the variables and default directory; the default may
+      // first be copied from an older one, once.
+      root: () =>
+        (rootCache ??= o.state ?? cliStateRoot(environment, environment.HOME || homedir(), h.warn)),
       git: () => (gitCache ??= gitAdapter(cwd)),
       head: (reference) =>
         /^[0-9a-f]{40}$/.test(reference) ? reference : h.git().resolveCommit(reference),
       actor: () => {
-        const a = o.actor ?? environment.AGENT_REVIEW_ACTOR;
+        let a = o.actor ?? environment.PTAL_ACTOR;
+        if (!a && environment.AGENT_REVIEW_ACTOR) {
+          a = environment.AGENT_REVIEW_ACTOR;
+          h.warn('AGENT_REVIEW_ACTOR is an old name: set PTAL_ACTOR instead');
+        }
         if (!a)
           throw new UsageError(
-            '--actor is required: human:<name> or agent:<runtime> (or set AGENT_REVIEW_ACTOR)'
+            '--actor is required: human:<name> or agent:<runtime> (or set PTAL_ACTOR)'
           );
         return a;
       },
@@ -1113,6 +1146,7 @@ function runCommand(
             round,
             targetRef: o.target ?? round.binding.target.ref,
             head: host.head,
+            warn: h.policyWarn,
           });
         } catch (error) {
           const reference =
@@ -1137,7 +1171,13 @@ function runCommand(
         hostFor
           ? hostFor(target)
           : hostAdapterFor(
-              chooseHost({ git: h.git(), targetRef: target, repo: o.repo ?? null, environment })
+              chooseHost({
+                git: h.git(),
+                targetRef: target,
+                repo: o.repo ?? null,
+                environment,
+                warn: h.policyWarn,
+              })
             ),
       text: (file) => readText(file, stdin),
     };
@@ -1164,7 +1204,7 @@ function runCommand(
     return 0;
   } catch (error) {
     if (error instanceof UsageError) {
-      stderr.write(`agent-review ${name}: ${error.message}\n`);
+      stderr.write(`ptal ${name}: ${error.message}\n`);
       return 2;
     }
     const code = errorCode(error);
@@ -1179,7 +1219,7 @@ function runCommand(
       );
       return 1;
     }
-    stderr.write(`agent-review ${name}: ${messageOf(error)}\n`);
+    stderr.write(`ptal ${name}: ${messageOf(error)}\n`);
     return 1;
   }
 }

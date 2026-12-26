@@ -344,7 +344,7 @@ describe('review post', () => {
     assert.equal(r.status, 1);
     assert.equal(r.json.error.code, 'workflow/refused');
     assert.equal(r.json.error.reasons[0].code, 'post-disabled');
-    assert.match(r.json.error.reasons[0].message, /agent-review\.json at main/);
+    assert.match(r.json.error.reasons[0].message, /ptal\.json at main/);
     assert.equal(host.chosen(), 0);
     assert.equal(pr.calls.length, 0);
   });
@@ -353,14 +353,14 @@ describe('review post', () => {
     const { repo, head, state, review } = reviewed();
     report(review, head);
     repo.git('checkout', '-q', 'main');
-    repo.write('agent-review.json', JSON.stringify({ version: 1, actions: { post: false } }));
+    repo.write('ptal.json', JSON.stringify({ version: 1, actions: { post: false } }));
     repo.commit('stop posting');
     const pr = pullRequestAt(head);
     const host = counted(githubAdapter({ gh: pr.gh }));
     const r = run(repo, state, ['review', 'post'], host);
     assert.equal(r.status, 1);
     assert.equal(r.json.error.reasons[0].code, 'post-disabled');
-    assert.match(r.json.error.reasons[0].message, /trusted policy, agent-review\.json at main/);
+    assert.match(r.json.error.reasons[0].message, /trusted policy, ptal\.json at main/);
     assert.equal(pr.calls.length, 0);
   });
 
@@ -533,7 +533,7 @@ describe('threads', () => {
       assert.equal(r.json.error.reasons[0].code, 'post-disabled');
       assert.match(
         r.json.error.reasons[0].message,
-        /the default policy, as there is no agent-review\.json at main/
+        /the default policy, as there is no ptal\.json at main/
       );
       assert.equal(host.chosen(), 0);
       assert.equal(calls.length, 0);
