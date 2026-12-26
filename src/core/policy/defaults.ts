@@ -178,7 +178,7 @@ export const DEFAULT_POLICY: Readonly<Policy> = Object.freeze({
   },
   escalation: {
     // A change to any of these paths goes to a person.
-    paths: [POLICY_FILE, LEGACY_POLICY_FILE],
+    paths: [POLICY_FILE],
     // A change classified as any of these goes to a person.
     categories: ['policy', 'security-sensitive'],
   },

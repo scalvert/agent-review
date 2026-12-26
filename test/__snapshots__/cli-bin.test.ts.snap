@@ -239,8 +239,7 @@ exports[`each command > policy check, of a file and of the trusted policy > poli
     },
     "escalation": {
       "paths": [
-        "ptal.json",
-        "agent-review.json"
+        "ptal.json"
       ],
       "categories": [
         "policy",
@@ -309,8 +308,7 @@ exports[`each command > policy check, of a file and of the trusted policy > poli
     },
     "escalation": {
       "paths": [
-        "ptal.json",
-        "agent-review.json"
+        "ptal.json"
       ],
       "categories": [
         "policy",
@@ -975,8 +973,7 @@ exports[`each command > the review flow, from start to a disposed finding > revi
           },
           "escalation": {
             "paths": [
-              "ptal.json",
-              "agent-review.json"
+              "ptal.json"
             ],
             "categories": [
               "policy",
