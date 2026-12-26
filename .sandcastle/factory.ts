@@ -320,7 +320,14 @@ async function pass() {
 }
 
 do {
-  await pass();
+  try {
+    await pass();
+  } catch (error) {
+    // In watch mode a failed GitHub call (a network drop, an outage) must not
+    // end the factory; the next pass retries. A single run still fails loudly.
+    if (!watch) throw error;
+    console.error(`\nThe pass failed and will be retried: ${(error as Error).message}`);
+  }
   if (watch) {
     console.log(`Next pass in ${WATCH_INTERVAL_MS / 60_000} minutes.`);
     await sleep(WATCH_INTERVAL_MS);
