@@ -282,33 +282,64 @@ function writer(
   });
 }
 
-// Each writer is a fresh Node process that strips the types from the whole
-// source tree before it appends, and all 40 start at once while other test
-// files run their own processes. On a three-core macOS CI runner that alone
-// takes more than Vitest's default 5 seconds, so this test gets 30 seconds.
-test(
-  '40 parallel writer processes: every event lands, with unique sequence numbers',
-  {
-    timeout: 30_000,
-  },
-  async () => {
-    const r = root();
-    const results = await Promise.all(
-      Array.from({ length: 40 }, (_, index) => writer(r, index + 1))
+/**
+ * Starts `count` writer processes, waits until every one has started, then
+ * lets them all append at once. Starting a process takes far longer than an
+ * append, so without the barrier the writers would mostly run one after
+ * another and the lock would rarely be contended.
+ * @param r The state root.
+ * @param count How many writers.
+ * @returns Each writer's exit status and output.
+ */
+async function racingWriters(
+  r: string,
+  count: number
+): Promise<{ status: number | null; out: string; err: string }[]> {
+  let ready = 0;
+  let allReady: (() => void) | undefined;
+  const started = new Promise<void>((resolve) => (allReady = resolve));
+  const children = Array.from({ length: count }, (_, index) => {
+    const child = spawn(
+      process.execPath,
+      [...STRIP_TYPES, FIXTURE, r, REF.repo, REF.key, String(index + 1)],
+      {
+        env: { ...process.env, AGENT_REVIEW_TEST_BARRIER: '1' },
+        stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+      }
     );
-    assert.deepEqual(
-      results.filter((x) => x.status !== 0),
-      []
+    (child.stdio[3] as NodeJS.ReadableStream).once('data', () => {
+      ready += 1;
+      if (ready === count) allReady?.();
+    });
+    let out = '';
+    let errorOutput = '';
+    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    child.stderr.on('data', (d: Buffer) => (errorOutput += d.toString()));
+    const done = new Promise<{ status: number | null; out: string; err: string }>((resolve) =>
+      child.on('close', (status) => resolve({ status, out, err: errorOutput }))
     );
-    const { events } = openLog<unknown, Wrote>(r, REF).read();
-    assert.equal(events.length, 40);
-    assert.deepEqual(
-      events.map((logged) => logged.seq),
-      Array.from({ length: 40 }, (_, index) => index + 1)
-    );
-    assert.deepEqual(new Set(events.map((logged) => logged.data.n)).size, 40);
-  }
-);
+    return { child, done };
+  });
+  await started;
+  for (const { child } of children) child.stdin.end('go');
+  return Promise.all(children.map(({ done }) => done));
+}
+
+test('16 writer processes appending at once: every event lands, with unique sequence numbers', async () => {
+  const r = root();
+  const results = await racingWriters(r, 16);
+  assert.deepEqual(
+    results.filter((x) => x.status !== 0),
+    []
+  );
+  const { events } = openLog<unknown, Wrote>(r, REF).read();
+  assert.equal(events.length, 16);
+  assert.deepEqual(
+    events.map((logged) => logged.seq),
+    Array.from({ length: 16 }, (_, index) => index + 1)
+  );
+  assert.deepEqual(new Set(events.map((logged) => logged.data.n)).size, 16);
+});
 
 test('a held lock: the writer fails with store/busy and writes nothing', async () => {
   const r = root();
