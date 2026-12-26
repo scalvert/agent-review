@@ -191,7 +191,10 @@ interface Helpers {
   review: () => Review;
   facts: (file: string | undefined) => EligibilityFacts;
   host: (target: string) => HostAdapter;
+  // Reads a file the caller named, or stdin for -.
   text: (path: string) => string;
+  // The same, parsed as JSON.
+  json: (path: string) => unknown;
   // Prints a warning on stderr, once per run.
   warn: (message: string) => void;
   // The same, for a policy warning.
@@ -297,7 +300,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         status: need(o, 'status'),
         model: o.model ?? null,
         family: o.family ?? null,
-        findings: o.findings ? readJson(o.findings) : [],
+        findings: o.findings ? h.json(o.findings) : [],
         reason: o.reason ?? null,
         // Runs recorded from the command line are always attested.
         runner: { kind: 'attested', name: o.runner ?? 'cli' },
@@ -357,9 +360,7 @@ const COMMANDS: Record<string, CommandSpec> = {
         label: need(o, 'label'),
         probability: p,
         rationale:
-          o['rationale-file'] == null
-            ? (o.rationale ?? null)
-            : readText(o['rationale-file']).trim(),
+          o['rationale-file'] == null ? (o.rationale ?? null) : h.text(o['rationale-file']).trim(),
         verifier: { model: need(o, 'verifier-model'), family: o['verifier-family'] ?? null },
         head: h.head(need(o, 'head')),
         actor: h.actor(),
@@ -402,7 +403,7 @@ const COMMANDS: Record<string, CommandSpec> = {
     run: (o, h) => {
       if (o.note != null && o['note-file'] != null)
         throw new UsageError('use --note or --note-file, not both');
-      const note = o['note-file'] == null ? (o.note ?? null) : readText(o['note-file']).trim();
+      const note = o['note-file'] == null ? (o.note ?? null) : h.text(o['note-file']).trim();
       return h.review().dispose({
         finding: number(o, 'finding'),
         as: need(o, 'as'),
@@ -799,11 +800,12 @@ function readText(path: string, stdin?: () => string): string {
 /**
  * Reads a JSON file the caller named, or stdin for -.
  * @param path The file, or - for stdin.
+ * @param stdin Reads stdin, in place of the process's own.
  * @returns The parsed JSON.
  */
-function readJson(path: string): unknown {
+function readJson(path: string, stdin?: () => string): unknown {
   try {
-    return JSON.parse(readText(path));
+    return JSON.parse(readText(path, stdin));
   } catch (error) {
     throw new UsageError(`${path}: not valid JSON (${messageOf(error)})`);
   }
@@ -1126,7 +1128,7 @@ function runCommand(
         // whatever the file says; only fetched facts carry the host's kind,
         // "github" or "gitlab". eligibility treats every fact as possibly
         // missing, so the file's JSON is taken as facts and checked there.
-        if (file) return { ...(readJson(file) as EligibilityFacts), source: 'file' };
+        if (file) return { ...(readJson(file, stdin) as EligibilityFacts), source: 'file' };
         if (!o.pr)
           throw new UsageError(
             'give --pr <number> to read facts from the code host, or --facts <file>'
@@ -1180,6 +1182,7 @@ function runCommand(
               })
             ),
       text: (file) => readText(file, stdin),
+      json: (file) => readJson(file, stdin),
     };
     if (o.json && o.text) throw new UsageError('use --json or --text, not both');
     isTextOut = o.text || (!o.json && Boolean(stdout.isTTY));
