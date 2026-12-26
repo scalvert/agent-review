@@ -69,6 +69,7 @@ export {
   SUPPORTED_VERSIONS,
   DEPTHS,
   CATEGORIES,
+  HOST_KINDS,
 } from './core/policy/defaults.ts';
 export type {
   ActionSettings,
@@ -76,6 +77,8 @@ export type {
   Depth,
   EscalationSettings,
   EvidenceSettings,
+  HostKindSetting,
+  HostSettings,
   IndependenceSettings,
   MergeRule,
   MergeSettings,
@@ -84,7 +87,7 @@ export type {
   ThresholdSettings,
   VerifierIndependence,
 } from './core/policy/defaults.ts';
-export { validateV1, v1Keys } from './core/policy/validate.ts';
+export { validateV1, validateHostSettings, v1Keys } from './core/policy/validate.ts';
 export type { SettingKinds } from './core/policy/validate.ts';
 export {
   PolicyError,

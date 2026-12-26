@@ -17,8 +17,8 @@ Each numbered group becomes one issue for the factory, in this order, after #17 
 
 ## 3. Host selection and the policy's host field
 
-- [ ] 3.1 Add `host` (`kind`, optional `cli`, optional `url`) to `schema/policy-v1.schema.json`, validation and docs/policy.md. Verify: a policy with `host.kind: "bitbucket"` is refused with a reason.
-- [ ] 3.2 Resolve the host from the `origin` remote, then `~/.config/ptal/config.json`, then the trusted policy, with later sources winning. Verify: tests cover each source winning, an unknown self-hosted remote refusing with the field to set, and a missing CLI refusing with the sign-in command.
+- [x] 3.1 Add `host` (`kind`, optional `cli`, optional `url`) to `schema/policy-v1.schema.json`, validation and docs/policy.md. Verify: a policy with `host.kind: "bitbucket"` is refused with a reason.
+- [x] 3.2 Resolve the host from the `origin` remote, then `~/.config/ptal/config.json`, then the trusted policy, with later sources winning. Verify: tests cover each source winning, an unknown self-hosted remote refusing with the field to set, and a missing CLI refusing with the sign-in command.
 
 ## 4. GitLab adapter
 

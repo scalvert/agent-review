@@ -97,6 +97,12 @@ export interface LocalGit extends GitAdapter {
    * @returns The branch, or null when it is not known.
    */
   defaultTarget(remote?: string): string | null;
+  /**
+   * A remote's fetch URL, if the remote exists.
+   * @param remote The remote's name; origin when omitted.
+   * @returns The URL, or null when there is no such remote.
+   */
+  remoteUrl(remote?: string): string | null;
 }
 
 /**
@@ -142,6 +148,13 @@ export function gitAdapter(cwd: string): LocalGit {
     defaultTarget(remote = 'origin') {
       try {
         return text(['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]).trim() || null;
+      } catch {
+        return null;
+      }
+    },
+    remoteUrl(remote = 'origin') {
+      try {
+        return text(['remote', 'get-url', remote]).trim() || null;
       } catch {
         return null;
       }

@@ -348,6 +348,19 @@ export function validateV1(value: unknown): PolicyProblem[] {
 }
 
 /**
+ * Validates a host section, as a policy's host or a user's configuration
+ * holds it.
+ * @param value The section.
+ * @param path Where it is, for each problem's path.
+ * @returns Every problem; empty when the section is valid.
+ */
+export function validateHostSettings(value: unknown, path = 'host'): PolicyProblem[] {
+  const errors: PolicyProblem[] = [];
+  check(HOST, value, path, errors);
+  return errors;
+}
+
+/**
  * The setting names, by section, for docs and for the JSON Schema test.
  * @param spec The spec to list; the whole version 1 policy by default.
  * @returns Each setting's kind, nested by section.
