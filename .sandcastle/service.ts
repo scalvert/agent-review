@@ -269,6 +269,8 @@ export function shouldUpdate(current: string, latest: string, changedFiles: stri
   return changedFiles.some((file) => file.startsWith(".sandcastle/"));
 }
 
+const changesDependencies = (files: string[]) => files.includes("package-lock.json") || files.includes("package.json");
+
 const readCommit = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim() || undefined : undefined);
 const short = (commit: string) => commit.slice(0, 7);
 
@@ -307,7 +309,11 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
 
   if (fallback) {
     if (status !== 0) {
+      const failedChanges = git(["diff", "--name-only", fallback, current], "Comparing the failed version with the last good one").split("\n");
       git(["checkout", "--quiet", "--detach", fallback], `Checking out the last good version ${short(fallback)}`);
+      if (changesDependencies(failedChanges)) {
+        must(runner("npm", ["ci", "--silent"], inClone), "Reinstalling the last good version's dependencies");
+      }
       writeFileSync(paths.bad, `${current}\n`);
       rmSync(paths.trial, { force: true });
       options.alert(
@@ -331,7 +337,7 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
   writeFileSync(paths.good, `${current}\n`);
   git(["checkout", "--quiet", "--detach", latest], `Checking out main at ${short(latest)}`);
   writeFileSync(paths.trial, `${current}\n`);
-  if (changed.includes("package-lock.json") || changed.includes("package.json")) {
+  if (changesDependencies(changed)) {
     must(runner("npm", ["ci", "--silent"], inClone), "Installing the new dependencies");
   }
   log(`Main changed .sandcastle/, so the next pass runs ${short(latest)}. The last good version is ${short(current)}.`);

@@ -399,6 +399,28 @@ test('the service installs dependencies when the new version changed the lockfil
   assert.ok(clone.lines().includes('npm ci --silent'));
 });
 
+test('the service reinstalls the last good dependencies when it falls back from a version that changed the lockfile', () => {
+  const clone = fakeClone({
+    head: 'good1234',
+    main: 'broken99',
+    changed: { 'good1234..broken99': ['.sandcastle/factory.ts', 'package-lock.json'] },
+    factoryStatus: { broken99: 1 },
+  });
+  const service = supervisor(clone.runner);
+  supervisePass(service.options);
+  const installsBefore = clone.lines().filter((line) => line === 'npm ci --silent').length;
+
+  supervisePass(service.options);
+  assert.equal(clone.state.head, 'good1234');
+  const lines = clone.lines();
+  assert.equal(lines.filter((line) => line === 'npm ci --silent').length, installsBefore + 1);
+  assert.ok(
+    lines.lastIndexOf('npm ci --silent') >
+      lines.lastIndexOf('git checkout --quiet --detach good1234'),
+    'the install runs after the checkout of the last good version'
+  );
+});
+
 test('caffeinate holds the Mac awake for the factory process until released', () => {
   const started: string[] = [];
   let wasKilled = false;
