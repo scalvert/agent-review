@@ -12,15 +12,25 @@ import { join } from "node:path";
  *
  * For each issue: implement it (`main.ts`, which checks the branch and opens
  * the pull request), review it with a second agent (`review.ts`), let the
- * implementer fix what the review found, up to three reviews, wait for CI, and
- * squash-merge. An issue that cannot get there is labeled `needs-human`, with
- * the reason in a comment, and the factory moves on.
+ * implementer fix what the review found, up to three reviews, and wait for CI.
+ * When CI fails after a rerun, the implementer gets the failing jobs' logs as
+ * feedback and the review starts over, up to two times. Then squash-merge. An
+ * issue that cannot get there is labeled `needs-human`, with the reason in a
+ * comment, and the factory moves on.
+ *
+ * An issue whose body has a line such as `Depends on #12, #13` waits, without
+ * a label, until those issues are closed. Issues merged earlier in the same
+ * pass count as closed, so a chain of issues can land in one pass.
  *
  * Only issues opened by the repository's owner are eligible, because the
  * agent acts on an issue's text and the repository is public. An issue marked
- * as an owner task, or labeled `needs-human`, is skipped.
+ * as an owner task, or labeled `needs-human`, is skipped. Every pass ends with
+ * a summary of what merged, what waits and what needs a person, because the
+ * factory otherwise looks the same whether it is idle or stuck.
  */
 const MAX_REVIEWS = 3;
+const MAX_CI_FIXES = 2;
+const CI_LOG_LINES = 150;
 const WATCH_INTERVAL_MS = 5 * 60_000;
 const LOCK = ".sandcastle/factory.lock";
 const NEEDS_HUMAN = "needs-human";
@@ -79,10 +89,11 @@ process.on("SIGINT", () => process.exit(130));
 const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
 gh(["label", "create", NEEDS_HUMAN, "--color", "d93f0b", "--force", "--description", "The factory could not finish this; a person decides"]);
 
-function needsHuman(issue: number, reason: string) {
+function needsHuman(issue: number, reason: string): "needs-human" {
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
   gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this issue: ${reason}`);
+  return "needs-human";
 }
 
 function openPullRequest(branch: string): PullRequest | undefined {
@@ -140,12 +151,94 @@ function restackOnto(merged: PullRequest) {
   }
 }
 
-async function build(issue: Issue) {
+type Outcome = "merged" | "needs-human" | "waiting";
+
+/** Issues this one waits on, from lines such as `Depends on #12, #13` or `Blocked by #12`. */
+function dependencies(issue: Issue): number[] {
+  const found = new Set<number>();
+  for (const line of issue.body.match(/^[\s*_-]*(?:depends on|blocked by)\b.*$/gim) ?? []) {
+    for (const match of line.matchAll(/#(\d+)/g)) found.add(Number(match[1]));
+  }
+  return [...found];
+}
+
+/**
+ * The worktree, other than the ones Sandcastle keeps for this checkout, that
+ * has `branch` checked out. Git refuses to check out a branch twice, so
+ * Sandcastle cannot run on it. A Sandcastle worktree left in another checkout
+ * of the repository blocks it the same way.
+ */
+function checkedOutElsewhere(branch: string): string | undefined {
+  const own = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees") + "/";
+  for (const block of git(["worktree", "list", "--porcelain"]).split("\n\n")) {
+    const path = /^worktree (.+)$/m.exec(block)?.[1];
+    if (path && block.includes(`\nbranch refs/heads/${branch}`) && !path.startsWith(own)) {
+      return path;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Deletes the local `branch` when it holds no commits beyond main, along with
+ * the Sandcastle worktree that has it checked out. Sandcastle reuses a branch
+ * that exists instead of cutting a new one, so a run the agent refused (say,
+ * because a dependency had not merged yet) would otherwise leave every retry
+ * on the main of that earlier run. The branch has no work of its own to lose;
+ * its worktree holds at most what the sandbox's `npm install` changed.
+ */
+function dropEmptyBranch(branch: string) {
+  if (spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status !== 0) return;
+  git(["fetch", "--quiet", "origin", "main"]);
+  if (git(["rev-list", "--count", `origin/main..${branch}`]) !== "0") return;
+  const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", branch);
+  if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
+  git(["branch", "-D", branch]);
+  console.log(`Deleted ${branch}: it had no commits beyond main, so the run starts from the current main.`);
+}
+
+/** Writes the failed jobs' logs of the pull request's latest run as feedback for the implementer. */
+function writeCiFeedback(pr: PullRequest): string {
+  const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
+  const failed = spawnSync("gh", ["run", "view", runId, "--log-failed"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const log = (failed.stdout || failed.stderr || "The failed jobs' logs could not be read.")
+    // Colour codes are noise to the agent, and main.ts refuses text that looks like a shell expression.
+    .replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, "")
+    .replaceAll("!`", "! `")
+    .split("\n")
+    .slice(-CI_LOG_LINES)
+    .join("\n");
+  const file = `.sandcastle/reviews/ci-pr-${pr.number}.md`;
+  writeFileSync(
+    file,
+    [
+      `CI failed on pull request #${pr.number}, also after a rerun of the failed jobs. The last ${CI_LOG_LINES} lines of the failed jobs' logs follow.`,
+      "",
+      "Find the cause and fix it on this branch. If the failure is on one platform or Node version only, say why in your summary. If a test is too slow for the CI runner, fix the slowness or give that test a realistic timeout with a comment that explains it. Do not delete, skip or loosen a test to make CI pass.",
+      "",
+      "```text",
+      log,
+      "```",
+    ].join("\n"),
+  );
+  return file;
+}
+
+async function build(issue: Issue): Promise<Outcome> {
   const branch = `issue-${issue.number}`;
   console.log(`\n=== #${issue.number} ${issue.title} ===`);
 
+  const elsewhere = checkedOutElsewhere(branch);
+  if (elsewhere) {
+    return needsHuman(
+      issue.number,
+      `the branch \`${branch}\` is checked out in another worktree, so Sandcastle cannot use it. Remove that worktree on the factory's host, then take the \`${NEEDS_HUMAN}\` label off.`,
+    );
+  }
+
   let pr = openPullRequest(branch);
   if (!pr) {
+    dropEmptyBranch(branch);
     if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main"]) !== 0) {
       return needsHuman(issue.number, "the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
     }
@@ -154,28 +247,39 @@ async function build(issue: Issue) {
   }
   if (pr.baseRefName !== "main") {
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
-    return;
+    return "waiting";
   }
 
-  for (let review = 1; ; review++) {
-    const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
-    if (verdict === 0) break;
-    if (verdict !== 3) return needsHuman(issue.number, `the review of #${pr.number} could not run.`);
-    if (review === MAX_REVIEWS) {
-      return needsHuman(issue.number, `the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`);
+  for (let ciFix = 0; ; ciFix++) {
+    for (let review = 1; ; review++) {
+      const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
+      if (verdict === 0) break;
+      if (verdict !== 3) {
+        return needsHuman(issue.number, `the review of #${pr.number} could not run. See \`.sandcastle/logs/review-pr-${pr.number}.log\`.`);
+      }
+      if (review === MAX_REVIEWS) {
+        return needsHuman(issue.number, `the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`);
+      }
+      const fixed = tsx(".sandcastle/main.ts", [
+        String(issue.number), "--branch", branch, "--base", "main",
+        "--feedback", `.sandcastle/reviews/pr-${pr.number}.md`,
+      ]);
+      if (fixed !== 0) return needsHuman(issue.number, `the fix for the review of #${pr.number} did not land.`);
     }
+
+    pr = openPullRequest(branch);
+    if (!pr) return needsHuman(issue.number, "the pull request closed during review.");
+    if (pr.isDraft) gh(["pr", "ready", String(pr.number)]);
+    if (await checksPass(pr)) break;
+    if (ciFix === MAX_CI_FIXES) {
+      return needsHuman(issue.number, `CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`);
+    }
+    console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
     const fixed = tsx(".sandcastle/main.ts", [
       String(issue.number), "--branch", branch, "--base", "main",
-      "--feedback", `.sandcastle/reviews/pr-${pr.number}.md`,
+      "--feedback", writeCiFeedback(pr),
     ]);
-    if (fixed !== 0) return needsHuman(issue.number, `the fix for the review of #${pr.number} did not land.`);
-  }
-
-  pr = openPullRequest(branch);
-  if (!pr) return needsHuman(issue.number, "the pull request closed during review.");
-  if (pr.isDraft) gh(["pr", "ready", String(pr.number)]);
-  if (!(await checksPass(pr))) {
-    return needsHuman(issue.number, `CI failed on #${pr.number}, also after a rerun of the failed jobs.`);
+    if (fixed !== 0) return needsHuman(issue.number, `the fix for the CI failure on #${pr.number} did not land.`);
   }
 
   try {
@@ -186,6 +290,7 @@ async function build(issue: Issue) {
   console.log(`Merged #${pr.number} for #${issue.number}.`);
   restackOnto(pr);
   spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], { stdio: "inherit" });
+  return "merged";
 }
 
 async function pass() {
@@ -194,23 +299,56 @@ async function pass() {
       gh(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,author,labels"]),
     ) as Issue[]
   ).sort((a, b) => a.number - b.number);
+  const open = new Set(issues.map((i) => i.number));
 
   const queue = only.length
     ? only.map((n) => issues.find((i) => i.number === n)).filter((i): i is Issue => Boolean(i))
     : issues;
 
+  const merged: number[] = [];
+  const waiting: string[] = [];
+  const stuck: number[] = [];
   for (const issue of queue) {
     if (issue.author.login !== owner) continue;
-    if (issue.labels.some((l) => l.name === NEEDS_HUMAN)) continue;
     if (/\*\*Owner task|do this one by hand/i.test(issue.body)) continue;
-    await build(issue);
+    if (issue.labels.some((l) => l.name === NEEDS_HUMAN)) {
+      stuck.push(issue.number);
+      continue;
+    }
+    const blockers = dependencies(issue).filter((n) => open.has(n));
+    if (blockers.length > 0) {
+      waiting.push(`#${issue.number} waits on ${blockers.map((n) => `#${n}`).join(", ")}`);
+      continue;
+    }
+    const outcome = await build(issue);
+    if (outcome === "merged") {
+      merged.push(issue.number);
+      open.delete(issue.number);
+    } else if (outcome === "needs-human") {
+      stuck.push(issue.number);
+    } else {
+      waiting.push(`#${issue.number} waits on its stacked pull request`);
+    }
   }
+
+  const list = (numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
+  console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
+  console.log(`  Merged: ${list(merged)}`);
+  console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
+  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each issue's last comment): ${list(stuck)}`);
 }
 
 do {
-  await pass();
+  try {
+    await pass();
+  } catch (error) {
+    // In watch mode a failed GitHub call (a network drop, an outage) must not
+    // end the factory; the next pass retries. A single run still fails loudly.
+    if (!watch) throw error;
+    console.error(`\nThe pass failed and will be retried: ${(error as Error).message}`);
+  }
   if (watch) {
-    console.log(`\nWaiting for new issues (next check in ${WATCH_INTERVAL_MS / 60_000} minutes).`);
+    console.log(`Next pass in ${WATCH_INTERVAL_MS / 60_000} minutes.`);
     await sleep(WATCH_INTERVAL_MS);
   }
 } while (watch);
