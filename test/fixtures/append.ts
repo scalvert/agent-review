@@ -1,6 +1,6 @@
 // A separate writer process for the concurrency tests.
 //   node append.ts <root> <repo> <key> <n> [timeoutMs]
-import { openLog } from '../../src/index.ts';
+import { openLog } from '../../src/core/store/event-log.ts';
 
 // The tests pass every argument but the last.
 const [root, repo, key, n, timeoutMs] = process.argv.slice(2) as [
