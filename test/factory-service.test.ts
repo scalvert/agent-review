@@ -225,7 +225,12 @@ test('the service moves only to a main that changed .sandcastle/ and has not fai
   assert.equal(shouldUpdate('a', 'b', ['.sandcastle/factory.ts'], undefined), true);
   assert.equal(shouldUpdate('a', 'b', ['src/index.ts'], undefined), false);
   assert.equal(shouldUpdate('a', 'a', [], undefined), false);
-  assert.equal(shouldUpdate('a', 'b', ['.sandcastle/factory.ts'], 'b'), false);
+  assert.equal(shouldUpdate('a', 'b', ['.sandcastle/factory.ts'], []), false);
+  assert.equal(shouldUpdate('a', 'c', ['.sandcastle/factory.ts'], ['src/index.ts']), false);
+  assert.equal(
+    shouldUpdate('a', 'c', ['.sandcastle/factory.ts'], ['.sandcastle/factory.ts']),
+    true
+  );
 });
 
 // The starting state of a fake clone: the commit checked out, the tip of
@@ -357,6 +362,37 @@ test('a factory commit that throws at startup leads to a run on the last good ve
     'good1234',
     'the service does not move back to the commit that failed'
   );
+  assert.equal(service.alerts.length, 1);
+});
+
+test('after a rollback the service stays on the last good version until main changes .sandcastle/ again', () => {
+  const clone = fakeClone({
+    head: 'good1234',
+    main: 'broken99',
+    changed: {
+      'good1234..broken99': ['.sandcastle/factory.ts'],
+      'good1234..later111': ['.sandcastle/factory.ts', 'src/index.ts'],
+      'broken99..later111': ['src/index.ts'],
+      'good1234..fixed222': ['.sandcastle/factory.ts', 'src/index.ts'],
+      'broken99..fixed222': ['.sandcastle/factory.ts', 'src/index.ts'],
+    },
+    factoryStatus: { broken99: 1 },
+  });
+  const service = supervisor(clone.runner);
+  supervisePass(service.options);
+  supervisePass(service.options);
+  assert.equal(clone.state.head, 'good1234');
+
+  clone.state.main = 'later111';
+  supervisePass(service.options);
+  supervisePass(service.options);
+  assert.equal(clone.state.head, 'good1234');
+  assert.equal(service.alerts.length, 1);
+
+  clone.state.main = 'fixed222';
+  supervisePass(service.options);
+  assert.equal(clone.state.head, 'fixed222');
+  supervisePass(service.options);
   assert.equal(service.alerts.length, 1);
 });
 

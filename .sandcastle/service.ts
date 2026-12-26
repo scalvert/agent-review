@@ -257,16 +257,27 @@ export function uninstallService(options: InstallOptions): string[] {
 /**
  * Whether the service moves to the latest main. It moves only when main
  * changed the factory's own files, because nothing else changes how the
- * factory runs, and never to a commit that already failed its first pass.
+ * factory runs. After a version fails its first pass, the service runs the
+ * last good version, so every later commit on main still differs from it by
+ * the failed `.sandcastle/` changes. The service therefore waits until main
+ * changes `.sandcastle/` again since the failed commit.
  * @param current The commit the service runs.
  * @param latest The commit at the tip of main.
  * @param changedFiles The files that differ between the two.
- * @param bad The commit that last failed its first pass, if any.
+ * @param changedSinceBad The files that differ between the commit that last
+ *   failed its first pass and `latest`, or undefined when none failed.
  * @returns True when the service should restart on `latest`.
  */
-export function shouldUpdate(current: string, latest: string, changedFiles: string[], bad: string | undefined): boolean {
-  if (latest === current || latest === bad) return false;
-  return changedFiles.some((file) => file.startsWith(".sandcastle/"));
+export function shouldUpdate(
+  current: string,
+  latest: string,
+  changedFiles: string[],
+  changedSinceBad: string[] | undefined,
+): boolean {
+  if (latest === current) return false;
+  const changesFactory = (files: string[]) => files.some((file) => file.startsWith(".sandcastle/"));
+  if (changedSinceBad && !changesFactory(changedSinceBad)) return false;
+  return changesFactory(changedFiles);
 }
 
 const changesDependencies = (files: string[]) => files.includes("package-lock.json") || files.includes("package.json");
@@ -332,7 +343,11 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
   git(["fetch", "--quiet", "origin", "main"], "Fetching main");
   const latest = git(["rev-parse", "origin/main"], "Reading main's commit");
   const changed = git(["diff", "--name-only", current, latest], "Comparing the factory with main").split("\n").filter(Boolean);
-  if (!shouldUpdate(current, latest, changed, readCommit(paths.bad))) return "continue";
+  const bad = readCommit(paths.bad);
+  const changedSinceBad = bad
+    ? git(["diff", "--name-only", bad, latest], "Comparing main with the version that failed").split("\n").filter(Boolean)
+    : undefined;
+  if (!shouldUpdate(current, latest, changed, changedSinceBad)) return "continue";
 
   writeFileSync(paths.good, `${current}\n`);
   git(["checkout", "--quiet", "--detach", latest], `Checking out main at ${short(latest)}`);
