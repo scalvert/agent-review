@@ -2,7 +2,7 @@
 // out-of-range values are all errors, each with the path to the bad value.
 // Validation never fills in defaults; resolve() does that afterwards.
 import { checkGlob } from '../glob.ts';
-import { CATEGORIES, DEPTHS, VERIFIER_INDEPENDENCE } from './defaults.ts';
+import { CATEGORIES, DEPTHS, HOST_KINDS, VERIFIER_INDEPENDENCE } from './defaults.ts';
 import type { PolicyProblem } from './load.ts';
 
 const NAME = /^[a-z][a-z0-9-]*$/;
@@ -32,6 +32,8 @@ export type Spec =
   | { kind: 'name' }
   | { kind: 'glob' }
   | { kind: 'string' }
+  | { kind: 'command' }
+  | { kind: 'url' }
   | { kind: 'literal'; value: unknown; why: string | undefined };
 
 /**
@@ -58,6 +60,8 @@ const t = {
   name: () => ({ kind: 'name' }) satisfies Spec,
   glob: () => ({ kind: 'glob' }) satisfies Spec,
   literal: (value: unknown, why?: string) => ({ kind: 'literal', value, why }) satisfies Spec,
+  command: () => ({ kind: 'command' }) satisfies Spec,
+  url: () => ({ kind: 'url' }) satisfies Spec,
 };
 
 // The sections of a version 1 policy, built bottom up.
@@ -123,6 +127,18 @@ const ACTIONS = t.object({
   merge: MERGE,
 });
 
+const HOST = t.object(
+  {
+    // The code host. Any other, such as bitbucket, has no adapter.
+    kind: t.enumOf(HOST_KINDS),
+    // The command that reaches the host, such as gh or glab.
+    cli: t.command(),
+    // The web address of a self-hosted instance.
+    url: t.url(),
+  },
+  { required: ['kind'] }
+);
+
 export const V1: ObjectSpec = t.object({
   // For editors; the harness ignores its value.
   $schema: { kind: 'string' },
@@ -133,9 +149,26 @@ export const V1: ObjectSpec = t.object({
   thresholds: THRESHOLDS,
   escalation: ESCALATION,
   actions: ACTIONS,
+  host: HOST,
 });
 
 const show = (v: unknown): string => JSON.stringify(v);
+
+/**
+ * Whether a value is a host's web address: http or https, with no user
+ * name or password in it, since a policy is committed.
+ * @param value The value to check.
+ * @returns True for such an address.
+ */
+function isHostUrl(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  try {
+    const u = new URL(value);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password;
+  } catch {
+    return false;
+  }
+}
 const kindOf = (v: unknown): string =>
   v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
 
@@ -208,6 +241,23 @@ function check(spec: Spec, value: unknown, path: string, errors: PolicyProblem[]
     case 'string': {
       if (typeof value !== 'string')
         errors.push({ path: at, message: `must be a string, got ${kindOf(value)}` });
+      return;
+    }
+    case 'command': {
+      // The command runs directly, never through a shell: one word.
+      if (typeof value !== 'string' || !/^\S+$/.test(value))
+        errors.push({
+          path: at,
+          message: `must be a command with no spaces, such as "glab", got ${show(value)}`,
+        });
+      return;
+    }
+    case 'url': {
+      if (!isHostUrl(value))
+        errors.push({
+          path: at,
+          message: `must be an http or https address with no credentials, such as "https://gitlab.example.com", got ${show(value)}`,
+        });
       return;
     }
     case 'bool': {

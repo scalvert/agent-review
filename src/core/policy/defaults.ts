@@ -6,6 +6,8 @@ export const POLICY_FILE = 'agent-review.json';
 export const SUPPORTED_VERSIONS = [1] as const;
 export const DEPTHS = ['quick', 'standard', 'deep'] as const;
 export const VERIFIER_INDEPENDENCE = ['model', 'family'] as const;
+// The code hosts a policy may name in host.kind.
+export const HOST_KINDS = ['github', 'gitlab'] as const;
 export const CATEGORIES = [
   'docs',
   'tests',
@@ -106,7 +108,25 @@ export interface ActionSettings {
 }
 
 /**
- * A resolved version 1 policy: every setting present.
+ * A code host a policy may name: github or gitlab.
+ */
+export type HostKindSetting = (typeof HOST_KINDS)[number];
+
+/**
+ * The host section: which code host the repository is on, the command that
+ * reaches it, and the address of a self-hosted instance.
+ */
+export interface HostSettings {
+  kind: HostKindSetting;
+  cli?: string;
+  url?: string;
+}
+
+/**
+ * A resolved version 1 policy: every setting present, except host, which is
+ * present only when the file sets it. host has no default, because the host
+ * is otherwise read from the remote, and leaving it out keeps the digest of
+ * every policy that does not set it as it was.
  */
 export interface Policy {
   version: 1;
@@ -116,6 +136,7 @@ export interface Policy {
   thresholds: ThresholdSettings;
   escalation: EscalationSettings;
   actions: ActionSettings;
+  host?: HostSettings;
 }
 
 export const DEFAULT_POLICY: Readonly<Policy> = Object.freeze({

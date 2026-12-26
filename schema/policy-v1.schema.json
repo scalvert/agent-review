@@ -175,6 +175,28 @@
           }
         }
       }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "description": "The code host. It wins over the user's configuration and the origin remote.",
+      "properties": {
+        "kind": {
+          "enum": ["github", "gitlab"],
+          "description": "The code host the repository is on."
+        },
+        "cli": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The command that reaches the host. gh for GitHub and glab for GitLab by default."
+        },
+        "url": {
+          "type": "string",
+          "pattern": "^https?://[^@/]+(/.*)?$",
+          "description": "The web address of a self-hosted instance, with no credentials."
+        }
+      }
     }
   }
 }
