@@ -36,6 +36,8 @@ Run `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` b
 - Make each change in its own worktree.
 - Issues the repository owner opens are implemented by the factory (`npm run factory`). For each one, an agent implements it in a sandbox, the host runs the repository's checks and opens a pull request, a second agent reviews it, the first fixes what the review finds, and the factory merges it once the review approves and CI passes. An issue that does not get there is labeled `needs-human` and left open. Pull requests open ready for review, not as drafts.
 - Agents in the sandbox never push, merge or call `gh`. Only the factory, on the host, does those steps.
+- Agents in the sandbox change `.sandcastle/` only for an issue the owner labels `factory`.
+- Code follows `.sandcastle/craft.md`, the owner's rules for code, comments, tests and prose. The factory's reviewer checks them.
 - Releases stay manual: the owner decides when to release.
 - Every command that changes state checks its preconditions and fails with a reason. Do not rely on callers to follow instructions.
 - Never lose or rewrite review history. Migrations copy; they do not move or edit old files.
@@ -55,6 +57,7 @@ Releasing is the owner's job. Unless the owner asks for a release:
 
 - Adding a runtime dependency.
 - Changing a stored schema or a JSON output shape that a consumer reads.
+- Adding or renaming a public API export or a CLI command, option or name.
 
 ## Never
 

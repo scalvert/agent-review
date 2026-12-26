@@ -4,11 +4,11 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 1. Let the factory change itself, and stop masking failures (by hand)
 
-- [ ] 1.1 Write `.sandcastle/craft.md` from the owner's code, comment, test and prose rules, with nothing private in it, and include it in `prompt.md` and `review.md`. Verify: both rendered prompts contain the craft rules.
-- [ ] 1.2 Remove the timeout advice from the CI feedback in `factory.ts`, and say instead that a slow or flaky test is fixed at its cause. Verify: the feedback text names no timeout, skip or retry as a fix.
-- [ ] 1.3 Add to `review.md` that a change which makes a check pass with a timeout, skip, retry, loosened assertion or deleted test is a blocking finding, and that a violation of `craft.md` is a finding. Verify: a review of #58's diff reports its 30-second timeouts.
-- [ ] 1.4 Let issues labeled `factory` edit `.sandcastle/`: the prompt allows it for those issues only, and AGENTS.md states the exception. Verify: an unlabeled issue's prompt still forbids `.sandcastle/`.
-- [ ] 1.5 Add public API and command names to AGENTS.md's "Ask first" list. Verify: the list names them.
+- [x] 1.1 Write `.sandcastle/craft.md` from the owner's code, comment, test and prose rules, with nothing private in it, and include it in `prompt.md` and `review.md`. Verify: both rendered prompts contain the craft rules.
+- [x] 1.2 Remove the timeout advice from the CI feedback in `factory.ts`, and say instead that a slow or flaky test is fixed at its cause. Verify: the feedback text names no timeout, skip or retry as a fix.
+- [x] 1.3 Add to `review.md` that a change which makes a check pass with a timeout, skip, retry, loosened assertion or deleted test is a blocking finding, and that a violation of `craft.md` is a finding. Verify: a review of #58's diff reports its 30-second timeouts.
+- [x] 1.4 Let issues labeled `factory` edit `.sandcastle/`: the prompt allows it for those issues only, and AGENTS.md states the exception. Verify: an unlabeled issue's prompt still forbids `.sandcastle/`.
+- [x] 1.5 Add public API and command names to AGENTS.md's "Ask first" list. Verify: the list names them.
 
 ## 2. Run as a service on the Mac
 

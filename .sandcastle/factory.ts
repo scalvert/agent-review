@@ -214,7 +214,7 @@ function writeCiFeedback(pr: PullRequest): string {
     [
       `CI failed on pull request #${pr.number}, also after a rerun of the failed jobs. The last ${CI_LOG_LINES} lines of the failed jobs' logs follow.`,
       "",
-      "Find the cause and fix it on this branch. If the failure is on one platform or Node version only, say why in your summary. If a test is too slow for the CI runner, fix the slowness or give that test a realistic timeout with a comment that explains it. Do not delete, skip or loosen a test to make CI pass.",
+      "Find the cause and fix it on this branch. If the failure is on one platform or Node version only, say why in your summary. A test that is too slow or flaky on the CI runner is fixed at its cause, such as work the test repeats or processes it starts at once. Never make CI pass with a longer timeout, a skip, a retry, a looser assertion or a deleted test.",
       "",
       "```text",
       log,
