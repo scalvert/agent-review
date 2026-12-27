@@ -24,8 +24,8 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 4. Retry, then split, before alerting
 
-- [ ] 4.1 When an implementation or fix does not land, delete the branch and retry once from main with the earlier attempt's summary. Verify: a run that fails once and succeeds on the retry merges without a label.
-- [ ] 4.2 When the retry fails, have an agent split the issue into two or three issues with "Done when" lines and `Depends on` links, file them as the owner, and close the original with links. Verify: the pieces are picked up in dependency order, and an issue that was already split gets `needs-human` instead.
+- [x] 4.1 When an implementation or fix does not land, delete the branch and retry once from main with the earlier attempt's summary. Verify: a run that fails once and succeeds on the retry merges without a label.
+- [x] 4.2 When the retry fails, have an agent split the issue into two or three issues with "Done when" lines and `Depends on` links, file them as the owner, and close the original with links. Verify: the pieces are picked up in dependency order, and an issue that was already split gets `needs-human` instead.
 
 ## 5. An independent reviewer
 

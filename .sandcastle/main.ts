@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
@@ -9,11 +9,15 @@ import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
  *
  *   npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>]
- *     [--feedback <file>]
+ *     [--feedback <file>] [--previous-attempt <file>]
  *
  * The branch defaults to `issue-<number>`. A new branch starts from the base on
  * GitHub (`origin/main` by default), fetched first. With `--feedback`, the
- * agent fixes what a review found, on the existing branch. When the agent
+ * agent fixes what a review found, on the existing branch. With
+ * `--previous-attempt`, it starts over knowing why an earlier attempt at the
+ * issue failed. The agent's last message goes to
+ * `.sandcastle/logs/summary-issue-<number>.md`, so the factory can pass it on
+ * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
  * already open. The agent never pushes or opens the PR itself. Run it from a
@@ -29,15 +33,17 @@ const issueNumber = Number(argv[0]);
 const baseBranch = flag("base") ?? "main";
 const branchArg = flag("branch");
 const feedbackFile = flag("feedback");
+const previousAttemptFile = flag("previous-attempt");
 
 if (!Number.isInteger(issueNumber) || issueNumber < 1) {
   console.error(
-    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>]",
+    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>]",
   );
   process.exit(2);
 }
 
 const feedback = feedbackFile ? readFileSync(feedbackFile, "utf8") : "";
+const previousAttempt = previousAttemptFile ? readFileSync(previousAttemptFile, "utf8") : "";
 execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inherit" });
 
 const issue = JSON.parse(
@@ -54,11 +60,13 @@ const factoryIssue = issue.labels.some((label) => label.name === "factory");
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
-if ([issue.body, issue.title, feedback].some((text) => text.includes("!`"))) {
+if ([issue.body, issue.title, feedback, previousAttempt].some((text) => text.includes("!`"))) {
   console.error(`Issue #${issueNumber} or its feedback contains a shell expression. Refusing to run.`);
   process.exit(1);
 }
 
+const branch = branchArg ?? `issue-${issueNumber}`;
+const messages: string[] = [];
 const result = await run({
   name: `issue-${issueNumber}`,
   // The agent runs headless, so any command outside the allow list is refused
@@ -77,7 +85,7 @@ const result = await run({
   // it started from the main checkout's HEAD, which may be stale.
   branchStrategy: {
     type: "branch",
-    branch: branchArg ?? `issue-${issueNumber}`,
+    branch,
     baseBranch: `origin/${baseBranch}`,
   },
   promptFile: "./.sandcastle/prompt.md",
@@ -86,6 +94,7 @@ const result = await run({
     ISSUE_TITLE: issue.title,
     ISSUE_BODY: issue.body,
     REVIEW_FEEDBACK: feedback || "None. This is the first pass.",
+    PREVIOUS_ATTEMPT: previousAttempt || "None. This is the first attempt.",
     SANDCASTLE_RULE: factoryIssue
       ? "This issue is labeled `factory`, so you may change `.sandcastle/`. Keep the factory working at every commit: it builds and merges every later issue."
       : "Do not edit `.sandcastle/`.",
@@ -96,7 +105,18 @@ const result = await run({
       onSandboxReady: [{ command: "npm install", timeoutMs: 300_000 }],
     },
   },
+  // The path Sandcastle picks by default; set here only to read the agent's messages.
+  logging: {
+    type: "file",
+    path: `.sandcastle/logs/${branch}-issue-${issueNumber}.log`,
+    onAgentStreamEvent: (event) => {
+      if (event.type === "text") messages.push(event.message);
+    },
+  },
 });
+
+mkdirSync(".sandcastle/logs", { recursive: true });
+writeFileSync(`.sandcastle/logs/summary-issue-${issueNumber}.md`, messages.at(-1) ?? "");
 
 // A run that ran out of iterations, or made no commits, is not ready for review.
 if (result.commits.length === 0 || result.completionSignal === undefined) {

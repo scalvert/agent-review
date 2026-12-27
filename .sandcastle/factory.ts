@@ -1,9 +1,10 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
+import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
 import { keepAwake } from "./service.ts";
 
 /**
@@ -22,9 +23,16 @@ import { keepAwake } from "./service.ts";
  * When CI fails after a rerun, the implementer gets the failing jobs' logs as
  * feedback and the review starts over, up to two times. A check that fails and
  * then passes on the rerun is a flake: the factory files an issue labeled
- * `flake` for it and does not hold the pull request back. Then squash-merge. An
- * issue that cannot get there is labeled `needs-human`, with the reason in a
- * comment, and the factory moves on.
+ * `flake` for it and does not hold the pull request back. Then squash-merge.
+ *
+ * When the work does not land, the factory closes the pull request, deletes
+ * the branch and tries once more from main, with the first attempt's summary
+ * (`recovery.ts`). When that fails too, an agent splits the issue into two or
+ * three issues that depend on each other in order (`split.ts`), the factory
+ * closes the original, and the pieces join the queue. An issue that came from
+ * a split, or that cannot get there for a reason a retry would not change, is
+ * labeled `needs-human`, with the reason in a comment, and the factory moves
+ * on.
  *
  * An issue whose body has a line such as `Depends on #12, #13` waits, without
  * a label, until those issues are closed. Issues merged earlier in the same
@@ -104,11 +112,10 @@ gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--descripti
 /** Flake issues filed since the pass last looked, so it can put them first. */
 const filedFlakes: number[] = [];
 
-function needsHuman(issue: number, reason: string): "needs-human" {
+function needsHuman(issue: number, reason: string) {
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
   gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this issue: ${reason}`);
-  return "needs-human";
 }
 
 function openPullRequest(branch: string): PullRequest | undefined {
@@ -197,17 +204,6 @@ function restackOnto(merged: PullRequest) {
   }
 }
 
-type Outcome = "merged" | "needs-human" | "waiting";
-
-/** Issues this one waits on, from lines such as `Depends on #12, #13` or `Blocked by #12`. */
-function dependencies(issue: Issue): number[] {
-  const found = new Set<number>();
-  for (const line of issue.body.match(/^[\s*_-]*(?:depends on|blocked by)\b.*$/gim) ?? []) {
-    for (const match of line.matchAll(/#(\d+)/g)) found.add(Number(match[1]));
-  }
-  return [...found];
-}
-
 /**
  * The worktree, other than the ones Sandcastle keeps for this checkout, that
  * has `branch` checked out. Git refuses to check out a branch twice, so
@@ -273,73 +269,150 @@ function writeCiFeedback(pr: PullRequest): string {
   return file;
 }
 
-async function build(issue: Issue): Promise<Outcome> {
-  const branch = `issue-${issue.number}`;
-  console.log(`\n=== #${issue.number} ${issue.title} ===`);
-
-  const elsewhere = checkedOutElsewhere(branch);
-  if (elsewhere) {
-    return needsHuman(
-      issue.number,
-      `the branch \`${branch}\` is checked out in another worktree, so Sandcastle cannot use it. Remove that worktree on the factory's host, then take the \`${NEEDS_HUMAN}\` label off.`,
-    );
-  }
+/**
+ * One attempt at an issue, from implementing it, or picking up its open pull
+ * request, to the merge. The work's own failures come back as `failed`, so the
+ * factory can retry or split the issue; a failure of the factory or of GitHub
+ * comes back as `stopped`, because a retry would fail the same way.
+ */
+async function attempt(issue: Issue, branch: string, previousAttempt: string | undefined): Promise<AttemptResult> {
+  const summaryFile = `.sandcastle/logs/summary-issue-${issue.number}.md`;
+  // A run that crashed writes no summary, and the one left by an earlier run would mislead the next agent.
+  rmSync(summaryFile, { force: true });
+  const failed = (reason: string, details?: { heading: string; file: string }): AttemptResult => {
+    const message = existsSync(summaryFile) ? readFileSync(summaryFile, "utf8").trim() : "";
+    const extra = details && existsSync(details.file) ? readFileSync(details.file, "utf8").trim() : "";
+    return {
+      outcome: "failed",
+      reason,
+      summary: [
+        message ? `The implementer's last message:\n\n${message}` : "",
+        extra ? `${details?.heading}\n\n${extra}` : "",
+      ].filter(Boolean).join("\n\n"),
+    };
+  };
+  const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason });
 
   let pr = openPullRequest(branch);
   if (!pr) {
     dropEmptyBranch(branch);
-    if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main"]) !== 0) {
-      return needsHuman(issue.number, "the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
+    let previousAttemptArguments: string[] = [];
+    if (previousAttempt) {
+      const file = `.sandcastle/logs/previous-attempt-issue-${issue.number}.md`;
+      mkdirSync(".sandcastle/logs", { recursive: true });
+      writeFileSync(file, previousAttempt);
+      previousAttemptArguments = ["--previous-attempt", file];
+    }
+    if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", ...previousAttemptArguments]) !== 0) {
+      return failed("the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
     }
     pr = openPullRequest(branch);
-    if (!pr) return needsHuman(issue.number, "no open pull request was found after the run.");
+    if (!pr) return failed("no open pull request was found after the run.");
   }
   if (pr.baseRefName !== "main") {
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
-    return "waiting";
+    return { outcome: "waiting" };
   }
 
   for (let ciFix = 0; ; ciFix++) {
+    const findings = { heading: "The last review's findings:", file: `.sandcastle/reviews/pr-${pr.number}.md` };
     for (let review = 1; ; review++) {
       const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
       if (verdict === 0) break;
       if (verdict !== 3) {
-        return needsHuman(issue.number, `the review of #${pr.number} could not run. See \`.sandcastle/logs/review-pr-${pr.number}.log\`.`);
+        return stopped(`the review of #${pr.number} could not run. See \`.sandcastle/logs/review-pr-${pr.number}.log\`.`);
       }
       if (review === MAX_REVIEWS) {
-        return needsHuman(issue.number, `the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`);
+        return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);
       }
       const fixed = tsx(".sandcastle/main.ts", [
         String(issue.number), "--branch", branch, "--base", "main",
-        "--feedback", `.sandcastle/reviews/pr-${pr.number}.md`,
+        "--feedback", findings.file,
       ]);
-      if (fixed !== 0) return needsHuman(issue.number, `the fix for the review of #${pr.number} did not land.`);
+      if (fixed !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
     }
 
     pr = openPullRequest(branch);
-    if (!pr) return needsHuman(issue.number, "the pull request closed during review.");
+    if (!pr) return stopped("the pull request closed during review.");
     if (pr.isDraft) gh(["pr", "ready", String(pr.number)]);
     if (await checksPass(pr)) break;
+    const ciFeedback = { heading: "The CI failure:", file: writeCiFeedback(pr) };
     if (ciFix === MAX_CI_FIXES) {
-      return needsHuman(issue.number, `CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`);
+      return failed(`CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`, ciFeedback);
     }
     console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
     const fixed = tsx(".sandcastle/main.ts", [
       String(issue.number), "--branch", branch, "--base", "main",
-      "--feedback", writeCiFeedback(pr),
+      "--feedback", ciFeedback.file,
     ]);
-    if (fixed !== 0) return needsHuman(issue.number, `the fix for the CI failure on #${pr.number} did not land.`);
+    if (fixed !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
   }
 
   try {
     gh(["pr", "merge", String(pr.number), "--squash"]);
   } catch (error) {
-    return needsHuman(issue.number, `merging #${pr.number} failed: ${(error as Error).message}`);
+    return stopped(`merging #${pr.number} failed: ${(error as Error).message}`);
   }
   console.log(`Merged #${pr.number} for #${issue.number}.`);
   restackOnto(pr);
   spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], { stdio: "inherit" });
-  return "merged";
+  return { outcome: "merged" };
+}
+
+/**
+ * Closes the branch's pull request and deletes the branch on GitHub and here,
+ * with the Sandcastle worktree that has it checked out, so the next attempt
+ * starts from the current main and not from the work that failed.
+ */
+function discardBranch(branch: string) {
+  const pr = openPullRequest(branch);
+  if (pr) {
+    gh(["pr", "close", String(pr.number), "--comment", "The factory closed this attempt because it did not land, and starts the issue again from main."]);
+  }
+  spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], { stdio: "ignore" });
+  const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", branch);
+  if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
+  spawnSync("git", ["branch", "-D", branch], { stdio: "ignore" });
+  console.log(`Discarded ${branch}${pr ? ` and closed #${pr.number}` : ""}, so the next attempt starts from main.`);
+}
+
+/** Runs the splitting agent on the issue and returns the numbers of the issues it filed. */
+function splitIssue(issue: Issue, attempts: string): number[] {
+  mkdirSync(".sandcastle/logs", { recursive: true });
+  const attemptsFile = `.sandcastle/logs/attempts-issue-${issue.number}.md`;
+  const piecesFile = `.sandcastle/logs/split-issue-${issue.number}.json`;
+  writeFileSync(attemptsFile, attempts);
+  rmSync(piecesFile, { force: true });
+  if (tsx(".sandcastle/split.ts", [String(issue.number), "--attempts", attemptsFile]) !== 0 || !existsSync(piecesFile)) {
+    throw new Error(`the splitting agent filed no issues. See \`.sandcastle/logs/split-issue-${issue.number}.log\`.`);
+  }
+  const pieces = JSON.parse(readFileSync(piecesFile, "utf8")) as number[];
+  console.log(`Split #${issue.number} into ${pieces.map((number) => `#${number}`).join(", ")}.`);
+  return pieces;
+}
+
+async function build(issue: Issue): Promise<BuildOutcome> {
+  const branch = `issue-${issue.number}`;
+  console.log(`\n=== #${issue.number} ${issue.title} ===`);
+
+  const elsewhere = checkedOutElsewhere(branch);
+  if (elsewhere) {
+    needsHuman(
+      issue.number,
+      `the branch \`${branch}\` is checked out in another worktree, so Sandcastle cannot use it. Remove that worktree on the factory's host, then take the \`${NEEDS_HUMAN}\` label off.`,
+    );
+    return { outcome: "needs-human" };
+  }
+
+  return buildWithRecovery(issue, {
+    attempt: (previousAttempt) => {
+      if (previousAttempt) console.log(`#${issue.number}: the first attempt did not land; trying once more from main.`);
+      return attempt(issue, branch, previousAttempt);
+    },
+    discard: () => discardBranch(branch),
+    split: async (attempts) => splitIssue(issue, attempts),
+    needsHuman: (reason) => needsHuman(issue.number, reason),
+  });
 }
 
 async function pass() {
@@ -357,6 +430,7 @@ async function pass() {
     : issues;
 
   const merged: number[] = [];
+  const split: string[] = [];
   const waiting: string[] = [];
   const stuck: number[] = [];
   for (let issue = queue.shift(); issue; issue = queue.shift()) {
@@ -366,35 +440,42 @@ async function pass() {
       stuck.push(issue.number);
       continue;
     }
-    const blockers = dependencies(issue).filter((n) => open.has(n));
-    if (blockers.length > 0) {
-      waiting.push(`#${issue.number} waits on ${blockers.map((n) => `#${n}`).join(", ")}`);
+    const waitsOn = blockers(issue.body, open);
+    if (waitsOn.length > 0) {
+      waiting.push(`#${issue.number} waits on ${waitsOn.map((n) => `#${n}`).join(", ")}`);
       continue;
     }
     // The Mac stays awake through an issue's work, and may sleep between issues and passes.
     const letSleep = keepAwake(spawn, process.pid);
-    let outcome: Outcome;
+    let result: BuildOutcome;
     try {
-      outcome = await build(issue);
+      result = await build(issue);
     } finally {
       letSleep();
     }
-    if (outcome === "merged") {
+    const added: number[] = [];
+    if (result.outcome === "merged") {
       merged.push(issue.number);
       open.delete(issue.number);
-    } else if (outcome === "needs-human") {
+    } else if (result.outcome === "split") {
+      split.push(`#${issue.number} into ${result.pieces.map((n) => `#${n}`).join(", ")}`);
+      open.delete(issue.number);
+      added.push(...result.pieces);
+    } else if (result.outcome === "needs-human") {
       stuck.push(issue.number);
     } else {
       waiting.push(`#${issue.number} waits on its stacked pull request`);
     }
     // A flake filed during this issue's checks goes ahead of the issues still
-    // queued. A run limited to named issues leaves it for the next full pass.
-    const flakes = filedFlakes.splice(0);
-    if (flakes.length > 0 && only.length === 0) {
-      const filed = flakes.map(
+    // queued, and the pieces of a split join them in number order, which is
+    // their dependency order. A run limited to named issues leaves both for the
+    // next full pass.
+    added.push(...filedFlakes.splice(0));
+    if (added.length > 0 && only.length === 0) {
+      const filed = added.map(
         (number) => JSON.parse(gh(["issue", "view", String(number), "--json", "number,title,body,author,labels"])) as Issue,
       );
-      for (const flake of filed) open.add(flake.number);
+      for (const filedIssue of filed) open.add(filedIssue.number);
       queue = queueOrder([...queue, ...filed]);
     }
   }
@@ -402,6 +483,7 @@ async function pass() {
   const list = (numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
   console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
   console.log(`  Merged: ${list(merged)}`);
+  console.log(`  Split: ${split.length ? split.join("; ") : "none"}`);
   console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
   console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each issue's last comment): ${list(stuck)}`);
 }

@@ -24,6 +24,14 @@ checks.
 
 !`cat .sandcastle/craft.md`
 
+# Previous attempt
+
+When an earlier attempt at this issue did not land, the factory deleted its
+branch, so you start again from main, and the text below says why that attempt
+failed. Take a different path where that one went wrong.
+
+{{PREVIOUS_ATTEMPT}}
+
 # Review feedback
 
 A reviewer read this branch's pull request. If the text below lists findings,
