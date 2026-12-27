@@ -13,19 +13,10 @@ The harness owns the review lifecycle, the evidence each step needs, the reposit
 - **History is kept.** Every step is an event in an append-only log, with who did it and on what evidence. Parallel agents can write at once without losing updates.
 - **Merging stays a human decision.** `eligibility check` and `merge dry-run` say whether a change could merge and why. Nothing in this package merges.
 
-## Status
-
-Version 0.3. The design is settled, but it has had little use outside one person's work, and the JSON output and policy format may change before 1.0. [scalvert/skills](https://github.com/scalvert/skills) bundles it into its review skills.
-
-The package is named `ptal` ("please take another look"). Once the owner publishes a release under that name, run it with `npx ptal`, or install it:
-
-```sh
-npm install ptal
-```
-
 ## Quick start
 
 ```sh
+npm install ptal
 ptal review start --repo acme/widgets --key 7 --head HEAD --actor human:you
 ptal review next --repo acme/widgets --key 7
 ```
