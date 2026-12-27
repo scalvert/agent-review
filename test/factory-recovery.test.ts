@@ -84,6 +84,21 @@ test('a failure that a retry would not change labels the issue at once', async (
   assert.deepEqual(fake.labels, ['the review of #80 could not run.']);
 });
 
+test('a change that needs taste is left as a draft, not retried, so the next issue runs', async () => {
+  const taste: AttemptResult = {
+    outcome: 'needs-taste',
+    question: 'May the core depend on yaml?',
+    pullRequest: 90,
+  };
+  const fake = recorder([taste]);
+
+  const result = await buildWithRecovery(issue, fake.steps);
+
+  assert.deepEqual(result, taste);
+  assert.deepEqual(fake.log, ['attempt']);
+  assert.deepEqual(fake.labels, []);
+});
+
 test('an issue whose retry fails is split with both attempts as context', async () => {
   const fake = recorder([failure('the first reason'), failure('the second reason')]);
 

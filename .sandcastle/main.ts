@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { draftBody, TASTE_EXIT_CODE, TASTE_SIGNAL, tasteQuestion } from "./alerts.ts";
+
+const COMPLETE_SIGNAL = "<promise>COMPLETE</promise>";
 
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
@@ -20,7 +23,12 @@ import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
- * already open. The agent never pushes or opens the PR itself. Run it from a
+ * already open. When the agent signals instead that the change needs the
+ * owner's decision, this script opens the pull request as a draft with the
+ * agent's question at the top, or turns the open one back into a draft, and
+ * exits with `TASTE_EXIT_CODE` after writing the question to
+ * `.sandcastle/logs/taste-issue-<number>.md`.
+ * The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
  */
@@ -100,6 +108,7 @@ const result = await run({
       : "Do not edit `.sandcastle/`.",
   },
   maxIterations: 3,
+  completionSignal: [COMPLETE_SIGNAL, TASTE_SIGNAL],
   hooks: {
     sandbox: {
       onSandboxReady: [{ command: "npm install", timeoutMs: 300_000 }],
@@ -117,6 +126,18 @@ const result = await run({
 
 mkdirSync(".sandcastle/logs", { recursive: true });
 writeFileSync(`.sandcastle/logs/summary-issue-${issueNumber}.md`, messages.at(-1) ?? "");
+
+// A change that needs the owner's decision still opens a pull request, as a
+// draft, so the owner decides with the proposed change in front of them.
+const needsTaste = result.completionSignal === TASTE_SIGNAL;
+const question = needsTaste ? tasteQuestion(messages.join("\n")) : "";
+if (needsTaste) {
+  writeFileSync(`.sandcastle/logs/taste-issue-${issueNumber}.md`, question);
+  if (result.commits.length === 0) {
+    console.error(`The change needs the owner's decision, and the agent committed nothing to show, so no pull request opened. The question: ${question}`);
+    process.exit(TASTE_EXIT_CODE);
+  }
+}
 
 // A run that ran out of iterations, or made no commits, is not ready for review.
 if (result.commits.length === 0 || result.completionSignal === undefined) {
@@ -159,29 +180,50 @@ function checkBranch(branch: string) {
   }
 }
 
+let checksFailed = false;
 try {
   checkBranch(result.branch);
 } catch {
-  console.error(
-    `No pull request opened: the repository's checks failed on ${result.branch}. ` +
-      "The branch is kept for inspection.",
-  );
-  process.exit(1);
+  if (!needsTaste) {
+    console.error(
+      `No pull request opened: the repository's checks failed on ${result.branch}. ` +
+        "The branch is kept for inspection.",
+    );
+    process.exit(1);
+  }
+  // The draft shows the owner a proposal. The review and CI run on it after their decision.
+  checksFailed = true;
 }
 
 const open = JSON.parse(
-  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "url"]),
-) as { url: string }[];
+  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "number,url,body"]),
+) as { number: number; url: string; body: string }[];
 
 // No force: a branch that diverged from its remote fails here, with git's reason.
 execFileSync("git", ["push", "--set-upstream", "origin", result.branch], {
   stdio: "inherit",
 });
 
+// The note sits in the question's block, so the next question replaces it with the question.
+const draftHeader = checksFailed
+  ? `${question}\n\nThe repository's checks failed on this branch when the factory opened it. The factory fixes that once the owner decides.`
+  : question;
 if (open[0]) {
-  console.log(`Pushed to the open pull request: ${open[0].url}`);
+  if (needsTaste) {
+    gh(["pr", "ready", String(open[0].number), "--undo"]);
+    gh(["pr", "edit", String(open[0].number), "--body", draftBody(draftHeader, open[0].body)]);
+    console.log(`Turned the open pull request back into a draft for the owner's decision: ${open[0].url}`);
+  } else {
+    console.log(`Pushed to the open pull request: ${open[0].url}`);
+  }
 } else {
   const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);
+  const body = [
+    `Closes #${issueNumber}`,
+    "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
+    `Commits:\n${commits}`,
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n\n");
   const url = gh([
     "pr",
     "create",
@@ -191,13 +233,9 @@ if (open[0]) {
     result.branch,
     "--title",
     issue.title,
-    "--body",
-    [
-      `Closes #${issueNumber}`,
-      "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
-      `Commits:\n${commits}`,
-      "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-    ].join("\n\n"),
+    ...(needsTaste ? ["--draft", "--body", draftBody(draftHeader, body)] : ["--body", body]),
   ]);
-  console.log(`Opened pull request: ${url}`);
+  console.log(`Opened ${needsTaste ? "a draft pull request for the owner's decision" : "pull request"}: ${url}`);
 }
+
+if (needsTaste) process.exit(TASTE_EXIT_CODE);

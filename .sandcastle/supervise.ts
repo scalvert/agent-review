@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import { githubStatusBoard, macNotification, sendAlert, type GhCommand } from "./alerts.ts";
 import { commandRunner, servicePaths, supervisePass } from "./service.ts";
 
 /**
@@ -15,15 +17,24 @@ const paths = servicePaths(homedir());
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
-// A macOS notification for now. The status issue (group 6 of the autonomous-factory change) adds a comment.
+const gh: GhCommand = (ghArguments, input) =>
+  execFileSync("gh", ghArguments, { encoding: "utf8", ...(input ? { input } : {}) }).trim();
+const notify = macNotification(commandRunner);
 const alert = (message: string) => {
   console.error(`${stamp()} Alert for the owner: ${message}`);
-  commandRunner("osascript", [
-    "-e", "on run argv",
-    "-e", 'display notification (item 1 of argv) with title "ptal factory"',
-    "-e", "end run",
-    message,
-  ]);
+  let notified = false;
+  try {
+    const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
+    const notifyOnce = (text: string) => {
+      notified = true;
+      notify(text);
+    };
+    sendAlert(message, { owner, board: githubStatusBoard(gh, log), notify: notifyOnce });
+  } catch (error) {
+    // The service goes on without GitHub, so the owner still gets the notification and the log line.
+    if (!notified) notify(message);
+    log(`Could not comment the alert on the status issue: ${(error as Error).message}`);
+  }
 };
 
 if (!existsSync(paths.clone) || realpathSync(process.cwd()) !== realpathSync(paths.clone)) {

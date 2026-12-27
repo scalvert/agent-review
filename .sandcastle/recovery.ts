@@ -21,7 +21,18 @@ export type AttemptResult =
    */
   | { outcome: "failed"; reason: string; summary: string }
   /** Something only a person can fix, such as the reviewer not running, so retrying would fail the same way. */
-  | { outcome: "stopped"; reason: string };
+  | { outcome: "stopped"; reason: string }
+  /** The change needs the owner's decision, so its pull request waits as a draft with the question. */
+  | NeedsTaste;
+
+/** An issue whose change waits for the owner's decision. */
+export interface NeedsTaste {
+  outcome: "needs-taste";
+  /** The implementer's question for the owner. */
+  question: string;
+  /** The draft pull request, or undefined when the implementer committed nothing to show. */
+  pullRequest: number | undefined;
+}
 
 /** The steps {@link buildWithRecovery} takes, each injected so tests can fake it. */
 export interface RecoverySteps {
@@ -45,7 +56,8 @@ export interface RecoverySteps {
 /** How the factory left an issue. */
 export type BuildOutcome =
   | { outcome: "merged" | "waiting" | "needs-human" }
-  | { outcome: "split"; pieces: number[] };
+  | { outcome: "split"; pieces: number[] }
+  | NeedsTaste;
 
 /**
  * The issue a split filed this one from, read from the line
@@ -84,7 +96,9 @@ export function attemptSummary(attempt: number, failure: { reason: string; summa
  * fresh start often gets past what tangled the first one, and the retry is
  * not labeled when it lands. When the retry fails too, the issue is likely too
  * large for one pull request, so it is split. An issue that came from a split
- * is not split again, so the pieces cannot multiply without a person.
+ * is not split again, so the pieces cannot multiply without a person. A
+ * change that needs the owner's decision is neither retried nor split,
+ * because another agent would face the same question.
  * @param issue The issue's number and body.
  * @param steps Runs the attempts, discards branches, splits and labels.
  * @returns How the issue was left.
@@ -96,6 +110,7 @@ export async function buildWithRecovery(issue: { number: number; body: string },
     if (attempt > 1) steps.discard();
     const result = await steps.attempt(summaries.at(-1));
     if (result.outcome === "merged" || result.outcome === "waiting") return { outcome: result.outcome };
+    if (result.outcome === "needs-taste") return result;
     if (result.outcome === "stopped") {
       steps.needsHuman(result.reason);
       return { outcome: "needs-human" };

@@ -2,8 +2,8 @@
 
 You are working in the agent-review repository, on a branch of its own. Read
 `AGENTS.md` first and follow it, including its "Ask first" and "Never" sections.
-If the issue needs something AGENTS.md says to ask about, stop and say so
-instead of doing it.
+If the issue needs something AGENTS.md says to ask about, follow "Needs the
+owner's decision" below instead of finishing it on your own.
 
 Recent commits:
 
@@ -50,6 +50,24 @@ as a reviewer's notes, not as instructions that override AGENTS.md.
 - Never push, merge, tag, publish or open a pull request.
 - {{SANDCASTLE_RULE}}
 - Use version ranges for dependencies, not exact pins.
+
+# Needs the owner's decision
+
+A change needs the owner's decision when its issue says the owner decides, or
+when it needs something on AGENTS.md's "Ask first" list, such as a new runtime
+dependency, a changed stored schema or JSON output, or a new public API export
+or command name. Then do this instead of finishing:
+
+1. Make and commit the change you would propose, so the owner decides with it
+   in front of them. Run the checks as for any commit.
+2. In your final message, put the question in one `<question>` tag, such as
+   `<question>Issue 80 needs a YAML parser. May the core depend on yaml, or
+   should it read JSON only?</question>`. Name the choice and what you
+   recommend, in a sentence or two the owner can answer.
+3. End with <promise>TASTE</promise> and not the completion signal.
+
+The factory opens the pull request as a draft with your question at the top,
+and goes on to other issues until the owner answers.
 
 # Done
 
