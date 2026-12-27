@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { run } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 import { reviewPullRequest } from "./reviewers.ts";
 
 /**
@@ -32,10 +33,12 @@ const pr = JSON.parse(
     "view",
     String(prNumber),
     "--json",
-    "title,headRefName,baseRefName,state,closingIssuesReferences",
+    "title,body,author,headRefName,baseRefName,state,closingIssuesReferences",
   ]),
 ) as {
   title: string;
+  body: string;
+  author: { login: string };
   headRefName: string;
   baseRefName: string;
   state: string;
@@ -47,15 +50,19 @@ if (pr.state !== "OPEN") {
   process.exit(1);
 }
 
+// A Dependabot pull request names no issue, so the reviewer gets the task the
+// fixing agent got, which holds the rules for a dependency fix.
 const issueText =
-  pr.closingIssuesReferences
-    .map(({ number }) => {
-      const issue = JSON.parse(
-        gh(["issue", "view", String(number), "--json", "title,body"]),
-      ) as { title: string; body: string };
-      return `Issue #${number}: ${issue.title}\n\n${issue.body}`;
-    })
-    .join("\n\n") || "The pull request names no issue. Review it against its title.";
+  pr.author.login === DEPENDABOT_AUTHOR
+    ? dependabotTask(prNumber, parseUpdate(pr.title, pr.body))
+    : pr.closingIssuesReferences
+        .map(({ number }) => {
+          const issue = JSON.parse(
+            gh(["issue", "view", String(number), "--json", "title,body"]),
+          ) as { title: string; body: string };
+          return `Issue #${number}: ${issue.title}\n\n${issue.body}`;
+        })
+        .join("\n\n") || "The pull request names no issue. Review it against its title.";
 
 // Prompt arguments are filled in before shell expressions run. The diff is
 // never passed in, the reviewer reads it with git, so only the issue text and

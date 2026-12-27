@@ -194,6 +194,16 @@ export function onlyDependabotCommits(authorEmails: string[]): boolean {
   return authorEmails.length > 0 && authorEmails.every((email) => /\bdependabot\[bot\]@users\.noreply\.github\.com$/.test(email));
 }
 
+/**
+ * Why the factory leaves a pull request that adds runtime dependencies for a person.
+ * @param names The runtime packages it adds, from {@link addedRuntimeDependencies}.
+ * @returns The reason, as a clause that follows "The factory stopped on this pull request:".
+ */
+export function runtimeDependencyReason(names: string[]): string {
+  const list = names.map((name) => `\`${name}\``).join(", ");
+  return `it adds the runtime ${names.length === 1 ? "dependency" : "dependencies"} ${list}, and AGENTS.md has the owner decide on each new runtime dependency.`;
+}
+
 /** What the factory does next with a Dependabot pull request. */
 export type DependabotStep =
   | { action: "merge" }
@@ -218,10 +228,7 @@ export function dependabotStep(state: {
   onlyDependabotCommits: boolean;
 }): DependabotStep {
   if (state.addedRuntimeDependencies.length > 0) {
-    return {
-      action: "needs-human",
-      reason: `it adds the runtime ${state.addedRuntimeDependencies.length === 1 ? "dependency" : "dependencies"} ${state.addedRuntimeDependencies.map((name) => `\`${name}\``).join(", ")}, and AGENTS.md has the owner decide on each new runtime dependency.`,
-    };
+    return { action: "needs-human", reason: runtimeDependencyReason(state.addedRuntimeDependencies) };
   }
   if (!state.checksPassed) return { action: "fix", reason: "CI fails on it." };
   if (state.update.kind === "major") return { action: "fix", reason: "it is a major update." };
