@@ -5,6 +5,7 @@ import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
   draftBody,
+  draftsQuestion,
   githubStatusBoard,
   needsHumanAlert,
   outcomeAlert,
@@ -199,6 +200,16 @@ test('a draft pull request puts the question at the top, replacing an earlier on
     /^\*\*This change needs the owner's decision\.\*\* May the core depend on yaml\?\n\n---\n\nCloses #74$/
   );
   assert.equal(second, draftBody('Should the option be named --format?', 'Closes #74'));
+});
+
+test('a question asked without new commits still goes on the open pull request', () => {
+  assert.equal(draftsQuestion(0, true), true);
+  assert.equal(draftsQuestion(2, true), true);
+  assert.equal(draftsQuestion(2, false), true);
+});
+
+test('a question asked with no commits and no pull request goes on the issue instead', () => {
+  assert.equal(draftsQuestion(0, false), false);
 });
 
 const queueDone: ReleaseState = {

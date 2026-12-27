@@ -244,6 +244,20 @@ const QUESTION_HEADING = "**This change needs the owner's decision.**";
 const QUESTION_END = "\n\n---\n\n";
 
 /**
+ * Whether a run that needs the owner's decision has a pull request to put its
+ * question on. The agent often asks without committing, because its proposal
+ * is already on the branch; the open pull request then carries the question,
+ * so the owner's answer can be matched to it later. With no commits and no
+ * pull request there is nothing to show, and the question goes on the issue.
+ * @param commits The number of commits the run made.
+ * @param hasOpenPullRequest Whether the branch already has an open pull request.
+ * @returns True when the run should draft a pull request with the question.
+ */
+export function draftsQuestion(commits: number, hasOpenPullRequest: boolean): boolean {
+  return commits > 0 || hasOpenPullRequest;
+}
+
+/**
  * A draft pull request's body, with the owner's question first, so it is the
  * first thing they read. A question an earlier run put there is replaced, not
  * stacked under the new one.

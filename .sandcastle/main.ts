@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { draftBody, pendingQuestion, TASTE_EXIT_CODE, TASTE_SIGNAL, tasteQuestion, withoutQuestion } from "./alerts.ts";
+import { draftBody, draftsQuestion, pendingQuestion, TASTE_EXIT_CODE, TASTE_SIGNAL, tasteQuestion, withoutQuestion } from "./alerts.ts";
 
 const COMPLETE_SIGNAL = "<promise>COMPLETE</promise>";
 
@@ -137,18 +137,22 @@ writeFileSync(`.sandcastle/logs/summary-issue-${issueNumber}.md`, messages.at(-1
 // draft, so the owner decides with the proposed change in front of them.
 const needsTaste = result.completionSignal === TASTE_SIGNAL;
 const question = needsTaste ? tasteQuestion(messages.join("\n")) : "";
-if (needsTaste) {
-  writeFileSync(`.sandcastle/logs/taste-issue-${issueNumber}.md`, question);
-  if (result.commits.length === 0) {
-    console.error(`The change needs the owner's decision, and the agent committed nothing to show, so no pull request opened. The question: ${question}`);
-    process.exit(TASTE_EXIT_CODE);
-  }
-}
-
 const gh = (args: string[]) =>
   execFileSync("gh", args, { encoding: "utf8" }).trim();
 const git = (args: string[]) =>
   execFileSync("git", args, { encoding: "utf8" }).trim();
+
+const open = JSON.parse(
+  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "number,url,body"]),
+) as { number: number; url: string; body: string }[];
+
+if (needsTaste) {
+  writeFileSync(`.sandcastle/logs/taste-issue-${issueNumber}.md`, question);
+  if (!draftsQuestion(result.commits.length, open.length > 0)) {
+    console.error(`The change needs the owner's decision, and the agent committed nothing to show, so no pull request opened. The question: ${question}`);
+    process.exit(TASTE_EXIT_CODE);
+  }
+}
 
 // An answer that accepts the proposal needs no new commit, because the
 // proposal is already on the branch.
@@ -195,7 +199,8 @@ function checkBranch(branch: string) {
 
 let checksFailed = false;
 try {
-  checkBranch(result.branch);
+  // A run with no new commits leaves the branch as it was checked when it was last pushed.
+  if (result.commits.length > 0) checkBranch(result.branch);
 } catch {
   if (!needsTaste) {
     console.error(
@@ -207,10 +212,6 @@ try {
   // The draft shows the owner a proposal. The review and CI run on it after their decision.
   checksFailed = true;
 }
-
-const open = JSON.parse(
-  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "number,url,body"]),
-) as { number: number; url: string; body: string }[];
 
 // No force: a branch that diverged from its remote fails here, with git's reason.
 execFileSync("git", ["push", "--set-upstream", "origin", result.branch], {
