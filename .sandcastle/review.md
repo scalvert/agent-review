@@ -7,8 +7,9 @@ write it. Read `AGENTS.md` first.
 The change is the diff between `origin/{{BASE_BRANCH}}` and this branch. Run
 `git diff origin/{{BASE_BRANCH}}...HEAD` and `git log origin/{{BASE_BRANCH}}..HEAD`
 to see it, and read any file you need. You may run `npm test` and the
-repository's other check scripts. You cannot edit files or commit, and you
-must not try.
+repository's other check scripts. If your sandbox refuses one, review without
+it, because the factory and CI run every check before the merge. You
+cannot edit files or commit, and you must not try.
 
 # The issue it implements
 

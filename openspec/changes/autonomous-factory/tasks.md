@@ -29,8 +29,8 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 5. An independent reviewer
 
-- [ ] 5.1 Run the reviewer on Codex. Verify: the review log names the Codex model, and an approval still exits 0 and a request for changes exits 3.
-- [ ] 5.2 Add a second reviewer on Claude when the diff touches `schema/`, the CLI's output or `.sandcastle/`, and merge only when both approve. Verify: a diff to `schema/` runs two reviews, and one request for changes blocks the merge.
+- [x] 5.1 Run the reviewer on Codex. Verify: the review log names the Codex model, and an approval still exits 0 and a request for changes exits 3.
+- [x] 5.2 Add a second reviewer on Claude when the diff touches `schema/`, the CLI's output or `.sandcastle/`, and merge only when both approve. Verify: a diff to `schema/` runs two reviews, and one request for changes blocks the merge.
 
 ## 6. Alerts and the status issue
 
