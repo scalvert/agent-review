@@ -37,6 +37,7 @@ Run `npm test`, `npm run typecheck`, `npm run lint` and `npm run format:check` b
 
 - Make each change in its own worktree.
 - Issues the repository owner opens are implemented by the factory (`npm run factory`). For each one, an agent implements it in a sandbox, the host runs the repository's checks and opens a pull request, a second agent reviews it, the first fixes what the review finds, and the factory merges it once the review approves and CI passes. An issue that does not get there is labeled `needs-human` and left open. Pull requests open ready for review, not as drafts.
+- The factory also takes Dependabot's pull requests, after the owner's issues. It merges a patch or minor update that passes CI as it is. For a major update, or one that fails CI, an agent fixes the code on Dependabot's branch, and the result goes through the same review and CI before the merge. An update that adds a runtime dependency, or that the agent cannot get through, is labeled `needs-human`.
 - Agents in the sandbox never push, merge or call `gh`. Only the factory, on the host, does those steps.
 - Agents in the sandbox change `.sandcastle/` only for an issue the owner labels `factory`.
 - Code follows `.sandcastle/craft.md`, the owner's rules for code, comments, tests and prose. The factory's reviewer checks them.
