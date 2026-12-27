@@ -21,24 +21,36 @@ export const FLAKE_LOG_LINES = 150;
  * @returns The cleaned log.
  */
 export function cleanLog(log: string, lines: number): string {
-  return log
-    .replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, "")
+  return stripColours(log)
     .replaceAll("!`", "! `")
     .split("\n")
     .slice(-lines)
     .join("\n");
 }
 
+// GitHub Actions sets CI, and Vitest colours its output whenever CI is set.
+function stripColours(log: string): string {
+  return log.replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, "");
+}
+
+// Vitest ends each FAIL line with the test's file, as ` [ test/a.test.ts ]`,
+// and, when it retried or repeated the test, which attempts failed first, as
+// ` (2nd retry)` or ` (3 times in initial run)`. Neither is part of the name,
+// and both change between occurrences of the same flake.
+const ATTEMPT = String.raw`[\w ]*?(?:times|initial run|retry|repeat)`;
+const FAIL_LINE_SUFFIX = new RegExp(String.raw`(?:\s+\(${ATTEMPT}(?:, ${ATTEMPT})*\))?(?:\s+\[ [^\]]+ \])?$`);
+
 /**
  * The tests a Vitest log reports as failed, from its `FAIL` lines, in order
  * and without repeats.
- * @param log The failed jobs' log.
+ * @param log The failed jobs' log, with or without colour codes.
  * @returns Each failed test as Vitest names it, such as `test/a.test.ts > does a thing`.
  */
 export function failingTests(log: string): string[] {
   const found = new Set<string>();
-  for (const match of log.matchAll(/\bFAIL\s+(.+?)\s*$/gm)) {
-    if (match[1]) found.add(match[1]);
+  for (const match of stripColours(log).matchAll(/\bFAIL\s+(.+?)\s*$/gm)) {
+    const name = match[1]?.replace(FAIL_LINE_SUFFIX, "");
+    if (name) found.add(name);
   }
   return [...found];
 }

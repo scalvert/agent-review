@@ -12,11 +12,13 @@ import {
   type FlakeIssue,
 } from '../.sandcastle/flakes.ts';
 
+// FAIL lines as Vitest 5 prints them in CI: coloured, because GitHub Actions
+// sets CI, and ending with the test's file and, after a retry, the attempt.
 const LOG = [
   'test (22)\tRun tests\t2026-12-26T10:00:01Z  ✓ test/policy.test.ts (12 tests) 40ms',
-  'test (22)\tRun tests\t2026-12-26T10:00:02Z  FAIL  test/store.test.ts > the store keeps events in order',
+  'test (22)\tRun tests\t2026-12-26T10:00:02Z \u{1B}[41m\u{1B}[1m FAIL \u{1B}[22m\u{1B}[49m test/store.test.ts > the store keeps events in order\u{1B}[2m [ test/store.test.ts ]\u{1B}[22m',
   'test (22)\tRun tests\t2026-12-26T10:00:02Z AssertionError: expected 2 to equal 1',
-  'test (22)\tRun tests\t2026-12-26T10:00:03Z  FAIL  test/store.test.ts > the store keeps events in order',
+  'test (22)\tRun tests\t2026-12-26T10:00:03Z \u{1B}[41m\u{1B}[1m FAIL \u{1B}[22m\u{1B}[49m test/store.test.ts > the store keeps events in order\u{1B}[2m (2 times in 1st retry)\u{1B}[22m\u{1B}[2m [ test/store.test.ts ]\u{1B}[22m',
   'test (22)\tRun tests\t2026-12-26T10:00:03Z Process completed with exit code 1.',
 ].join('\n');
 
@@ -80,6 +82,10 @@ test('a test that fails once and passes once produces one flake issue and a merg
   const [issue] = fake.filed;
   assert.equal(issue?.title, 'Flaky test: test/store.test.ts > the store keeps events in order');
   assert.match(issue?.body ?? '', /test \(22\) failed on commit abc1234def of #70 and passed/);
+  assert.match(
+    issue?.body ?? '',
+    /Failing tests:\n\n- `test\/store\.test\.ts > the store keeps events in order`\n\n/
+  );
   assert.match(issue?.body ?? '', /AssertionError: expected 2 to equal 1/);
 });
 
@@ -107,6 +113,11 @@ test('a flake that an open issue already names becomes a comment on that issue',
 
 test('failing tests are read from the Vitest FAIL lines, once each', () => {
   assert.deepEqual(failingTests(LOG), ['test/store.test.ts > the store keeps events in order']);
+});
+
+test('a test whose name ends in parentheses keeps them in the flake title', () => {
+  const log = ' FAIL  test/a.test.ts > reads the policy (json) [ test/a.test.ts ]';
+  assert.deepEqual(failingTests(log), ['test/a.test.ts > reads the policy (json)']);
 });
 
 test('a flake issue is named for the check when the log names no test', () => {
