@@ -34,7 +34,7 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 6. Alerts and the status issue
 
-- [ ] 6.1 Keep a pinned "Factory status" issue, rewritten after each pass with what merged, what runs, what waits and on what, and open alerts. Verify: after a pass the issue body matches the pass's summary.
-- [ ] 6.2 When a change needs taste, open its pull request as a draft with the question at the top, label the issue `needs-taste`, alert, and move on. Verify: the next issue in the queue is implemented while the draft waits.
-- [ ] 6.3 Alert when a release is ready: a milestone's issues are all closed, or the queue is empty with user-facing changes on main since the last tag. Verify: the alert fires once for a given main commit, not on every pass.
-- [ ] 6.4 Send each alert as a macOS notification and as a status-issue comment that mentions the owner. Verify: an alert produces both, and a pass with no alert produces neither.
+- [x] 6.1 Keep a pinned "Factory status" issue, rewritten after each pass with what merged, what runs, what waits and on what, and open alerts. Verify: after a pass the issue body matches the pass's summary.
+- [x] 6.2 When a change needs taste, open its pull request as a draft with the question at the top, label the issue `needs-taste`, alert, and move on. Verify: the next issue in the queue is implemented while the draft waits.
+- [x] 6.3 Alert when a release is ready: a milestone's issues are all closed, or the queue is empty with user-facing changes on main since the last tag. Verify: the alert fires once for a given main commit, not on every pass.
+- [x] 6.4 Send each alert as a macOS notification and as a status-issue comment that mentions the owner. Verify: an alert produces both, and a pass with no alert produces neither.
