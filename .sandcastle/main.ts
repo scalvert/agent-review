@@ -25,6 +25,16 @@ import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts"
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
  *
+ *   npm run sandcastle -- <issue-number> --rebase --feedback <file>
+ *     [--branch <name>] [--base <branch>]
+ *
+ * With `--rebase`, the issue's pull request conflicts with the base, and the
+ * feedback file is the conflict task from `conflicts.ts`. This script points
+ * the local branch at the base on GitHub, the agent replays the pull request's
+ * commits onto it, and once the checks pass this script pushes the result over
+ * the old branch with `--force-with-lease`, so a push that someone else made
+ * meanwhile is not overwritten.
+ *
  *   npm run sandcastle -- <pr-number> --pull-request [--feedback <file>]
  *
  * With `--pull-request`, the number is a Dependabot pull request, and the agent
@@ -41,13 +51,20 @@ const flag = (name: string) => {
 };
 const issueNumber = Number(argv[0]);
 const pullRequestMode = argv.includes("--pull-request");
+const rebaseMode = argv.includes("--rebase");
 const branchArg = flag("branch");
 const feedbackFile = flag("feedback");
 const previousAttemptFile = flag("previous-attempt");
 
-if (!Number.isInteger(issueNumber) || issueNumber < 1 || (pullRequestMode && (branchArg || flag("base") || previousAttemptFile))) {
+if (
+  !Number.isInteger(issueNumber) ||
+  issueNumber < 1 ||
+  (pullRequestMode && (branchArg || flag("base") || previousAttemptFile || rebaseMode)) ||
+  (rebaseMode && (!feedbackFile || previousAttemptFile))
+) {
   console.error(
     "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>]\n" +
+      "       npm run sandcastle -- <issue-number> --rebase --feedback <file> [--branch <name>] [--base <branch>]\n" +
       "       npm run sandcastle -- <pr-number> --pull-request [--feedback <file>]",
   );
   process.exit(2);
@@ -124,20 +141,33 @@ function dependabotPullRequestTask(): Task {
  * branch when one exists, and Dependabot rebases its branches on GitHub, so a
  * local branch from an earlier run would hold Dependabot's old commits. The
  * factory pushes each run's work, so the local branch has nothing to lose.
+ * @param branch The local branch.
+ * @param target The commit to point it at, its copy on GitHub unless given.
  */
-function syncWithOrigin(branch: string) {
+function syncWithOrigin(branch: string, target = `origin/${branch}`) {
   git(["fetch", "--quiet", "origin", branch]);
   const local = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { encoding: "utf8" });
-  if (local.status === 0 && local.stdout.trim() === git(["rev-parse", `origin/${branch}`])) return;
+  if (local.status === 0 && local.stdout.trim() === git(["rev-parse", target])) return;
   const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", branch.replaceAll("/", "-"));
   if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
-  git(["branch", "--force", branch, `origin/${branch}`]);
+  git(["branch", "--force", branch, target]);
 }
 
 const task = pullRequestMode ? dependabotPullRequestTask() : issueTask();
 const { branch, baseBranch } = task;
 execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inherit" });
 if (pullRequestMode) syncWithOrigin(branch);
+// The pull request's head on GitHub before the agent replays it onto the base.
+// The push names it, so it replaces only that commit.
+let replacedHead: string | undefined;
+if (rebaseMode) {
+  if (spawnSync("git", ["fetch", "--quiet", "origin", branch]).status !== 0) {
+    console.error(`--rebase needs the branch ${branch} on GitHub, and fetching it failed. Rebase only a branch that has an open pull request.`);
+    process.exit(1);
+  }
+  replacedHead = git(["rev-parse", `origin/${branch}`]);
+  syncWithOrigin(branch, `origin/${baseBranch}`);
+}
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
@@ -252,8 +282,23 @@ if (pullRequestMode && !open[0]) {
   process.exit(1);
 }
 
-// No force: a branch that diverged from its remote fails here, with git's reason.
-execFileSync("git", ["push", "--set-upstream", "origin", result.branch], {
+if (rebaseMode) {
+  if (!open[0]) {
+    console.error(`Nothing pushed: the pull request for ${result.branch} closed during the run, so there is no conflict left to resolve.`);
+    process.exit(1);
+  }
+  // The agent may have reset or rebased the branch itself; a result without
+  // the base's head would still conflict, or would undo what merged on it.
+  if (spawnSync("git", ["merge-base", "--is-ancestor", `origin/${baseBranch}`, result.branch]).status !== 0) {
+    console.error(`Nothing pushed: ${result.branch} does not hold origin/${baseBranch}, so the agent did not replay the pull request onto it. The branch is kept for inspection.`);
+    process.exit(1);
+  }
+}
+
+// No force, except over the head a rebase replaced: a branch that diverged
+// from its remote otherwise fails here, with git's reason.
+const lease = replacedHead ? [`--force-with-lease=${result.branch}:${replacedHead}`] : [];
+execFileSync("git", ["push", ...lease, "--set-upstream", "origin", result.branch], {
   stdio: "inherit",
 });
 
