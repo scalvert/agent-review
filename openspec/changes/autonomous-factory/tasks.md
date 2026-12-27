@@ -12,10 +12,10 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 2. Run as a service on the Mac
 
-- [ ] 2.1 Add `npm run factory:install` and `factory:uninstall`, which make the factory's own clone, write and load a LaunchAgent with `KeepAlive`, and log to `~/Library/Logs/ptal-factory.log`. Verify: after install, killing the process starts a new one, and uninstall stops it and removes the plist.
-- [ ] 2.2 Check for issues every minute, and wait on pull requests with `gh event listen`, reading the current state after each event. Verify: a merge happens within a minute of the last check passing, and a repeated event changes nothing.
-- [ ] 2.3 Wrap each issue's work in `caffeinate -i`. Verify: `pmset -g assertions` shows the assertion during a run and not between passes.
-- [ ] 2.4 After each pass, fetch main and restart on it when `.sandcastle/` changed, recording the previous commit as the last good version, and fall back to it when the new version exits during its first pass. Verify: a factory commit that throws at startup leads to a run on the last good version and an alert.
+- [x] 2.1 Add `npm run factory:install` and `factory:uninstall`, which make the factory's own clone, write and load a LaunchAgent with `KeepAlive`, and log to `~/Library/Logs/ptal-factory.log`. Verify: after install, killing the process starts a new one, and uninstall stops it and removes the plist.
+- [x] 2.2 Check for issues every minute, and wait on pull requests with `gh event listen`, reading the current state after each event. Verify: a merge happens within a minute of the last check passing, and a repeated event changes nothing.
+- [x] 2.3 Wrap each issue's work in `caffeinate -i`. Verify: `pmset -g assertions` shows the assertion during a run and not between passes.
+- [x] 2.4 After each pass, fetch main and restart on it when `.sandcastle/` changed, recording the previous commit as the last good version, and fall back to it when the new version exits during its first pass. Verify: a factory commit that throws at startup leads to a run on the last good version and an alert.
 
 ## 3. Handle flaky checks
 

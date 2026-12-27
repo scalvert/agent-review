@@ -1,7 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
+import { keepAwake } from "./service.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -9,6 +11,9 @@ import { join } from "node:path";
  *   npm run factory                  every eligible open issue, oldest first
  *   npm run factory -- --watch       the same, then again every 5 minutes
  *   npm run factory -- <issue> ...   only these issues, in this order
+ *
+ * On the owner's Mac, `npm run factory:install` runs it as a login service
+ * instead: `supervise.ts` runs one pass a minute from the factory's own clone.
  *
  * For each issue: implement it (`main.ts`, which checks the branch and opens
  * the pull request), review it with a second agent (`review.ts`), let the
@@ -103,21 +108,30 @@ function openPullRequest(branch: string): PullRequest | undefined {
   return prs[0];
 }
 
-/** Waits for the pull request's checks. Reruns failed jobs once, for flaky tests. */
+/**
+ * Waits for the pull request's checks, reading their state after each event
+ * from `gh event listen`, or after 45 seconds without one, so a merge follows
+ * the last passing check within a minute. Failed jobs get one rerun, for
+ * flaky tests.
+ */
 async function checksPass(pr: PullRequest): Promise<boolean> {
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    await sleep(20_000);
-    const watched = spawnSync("gh", ["pr", "checks", String(pr.number), "--watch", "--interval", "20"], {
-      encoding: "utf8",
+  // GitHub takes a moment to register a new push's checks; read too early, there are none and the pull request looks green.
+  await sleep(20_000);
+  const events = eventWaiter(() => spawn("gh", ["event", "listen"], { stdio: ["ignore", "pipe", "ignore"] }), 45_000);
+  try {
+    return await waitForChecks({
+      read: () =>
+        JSON.parse(gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup", "--jq", ".statusCheckRollup"]) || "[]") as RollupEntry[],
+      rerunFailed: () => {
+        const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
+        console.log(`Checks failed on #${pr.number}; rerunning the failed jobs of run ${runId} once.`);
+        gh(["run", "rerun", runId, "--failed"]);
+      },
+      nextEvent: events.next,
     });
-    if (watched.status === 0) return true;
-    if (/no checks reported/i.test(watched.stderr)) return true;
-    if (attempt === 2) return false;
-    const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
-    console.log(`Checks failed on #${pr.number}; rerunning the failed jobs of run ${runId} once.`);
-    gh(["run", "rerun", runId, "--failed"]);
+  } finally {
+    events.stop();
   }
-  return false;
 }
 
 /**
@@ -320,7 +334,14 @@ async function pass() {
       waiting.push(`#${issue.number} waits on ${blockers.map((n) => `#${n}`).join(", ")}`);
       continue;
     }
-    const outcome = await build(issue);
+    // The Mac stays awake through an issue's work, and may sleep between issues and passes.
+    const letSleep = keepAwake(spawn, process.pid);
+    let outcome: Outcome;
+    try {
+      outcome = await build(issue);
+    } finally {
+      letSleep();
+    }
     if (outcome === "merged") {
       merged.push(issue.number);
       open.delete(issue.number);
