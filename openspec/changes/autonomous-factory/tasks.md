@@ -19,8 +19,8 @@ Group 1 is done by hand on the host, because the sandbox may not edit `.sandcast
 
 ## 3. Handle flaky checks
 
-- [ ] 3.1 When a failed check passes on a rerun of the same commit, file a flake issue named for the failing test, with the failed log and commit, and let the pull request merge if everything else passed. Verify: a test that fails once and passes once produces one flake issue and a merge.
-- [ ] 3.2 Put flake issues at the front of the queue. Verify: a pass with an older feature issue and a newer flake issue implements the flake first.
+- [x] 3.1 When a failed check passes on a rerun of the same commit, file a flake issue named for the failing test, with the failed log and commit, and let the pull request merge if everything else passed. Verify: a test that fails once and passes once produces one flake issue and a merge.
+- [x] 3.2 Put flake issues at the front of the queue. Verify: a pass with an older feature issue and a newer flake issue implements the flake first.
 
 ## 4. Retry, then split, before alerting
 
