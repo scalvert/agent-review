@@ -3,6 +3,16 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
+import {
+  addedRuntimeDependencies,
+  DEPENDABOT_AUTHOR,
+  dependabotStep,
+  newestPullRequests,
+  onlyDependabotCommits,
+  parseUpdate,
+  runtimeDependencyReason,
+  type PackageFiles,
+} from "./dependabot.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
 import { keepAwake } from "./service.ts";
@@ -46,6 +56,15 @@ import { keepAwake } from "./service.ts";
  * as an owner task, or labeled `needs-human`, is skipped. Every pass ends with
  * a summary of what merged, what waits and what needs a person, because the
  * factory otherwise looks the same whether it is idle or stuck.
+ *
+ * After the issues, a full pass takes Dependabot's open pull requests, oldest
+ * first, and only the newest one for each dependency (`dependabot.ts`). A patch
+ * or minor update that passes CI merges with no agent run. A major update, or
+ * one that fails CI, goes to an agent that fixes the code on Dependabot's
+ * branch (`main.ts --pull-request`), and then through review and CI as an
+ * issue's pull request does. An update that adds a runtime dependency, and one
+ * the agent cannot get through, is labeled `needs-human` with the reason in a
+ * comment, and the factory moves on.
  */
 const MAX_REVIEWS = 3;
 const MAX_CI_FIXES = 2;
@@ -84,6 +103,11 @@ interface PullRequest {
   baseRefName: string;
   isDraft: boolean;
 }
+interface DependabotPullRequest extends PullRequest {
+  title: string;
+  body: string;
+  labels: { name: string }[];
+}
 
 // Two factories at once would race on the same branches and merges.
 if (existsSync(LOCK)) {
@@ -112,10 +136,11 @@ gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--descripti
 /** Flake issues filed since the pass last looked, so it can put them first. */
 const filedFlakes: number[] = [];
 
-function needsHuman(issue: number, reason: string) {
+// GitHub numbers pull requests as issues, so `gh issue` labels and comments on either.
+function needsHuman(issue: number, reason: string, kind: "issue" | "pull request" = "issue") {
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
-  gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this issue: ${reason}`);
+  gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this ${kind}: ${reason}`);
 }
 
 function openPullRequest(branch: string): PullRequest | undefined {
@@ -254,6 +279,8 @@ function failedLog(runId: string): string {
 function writeCiFeedback(pr: PullRequest): string {
   const log = cleanLog(failedLog(latestRunId(pr)), CI_LOG_LINES);
   const file = `.sandcastle/reviews/ci-pr-${pr.number}.md`;
+  // A Dependabot pull request can fail CI before any review has made this directory.
+  mkdirSync(".sandcastle/reviews", { recursive: true });
   writeFileSync(
     file,
     [
@@ -269,17 +296,17 @@ function writeCiFeedback(pr: PullRequest): string {
   return file;
 }
 
+type Failed = (reason: string, details?: { heading: string; file: string }) => AttemptResult;
+
 /**
- * One attempt at an issue, from implementing it, or picking up its open pull
- * request, to the merge. The work's own failures come back as `failed`, so the
- * factory can retry or split the issue; a failure of the factory or of GitHub
- * comes back as `stopped`, because a retry would fail the same way.
+ * Builds an attempt's `failed` result from the implementer's last message,
+ * and the review findings or CI log that stopped it. It removes the summary
+ * left by an earlier run first, because a run that crashed writes none, and
+ * the old one would mislead the next agent.
  */
-async function attempt(issue: Issue, branch: string, previousAttempt: string | undefined): Promise<AttemptResult> {
-  const summaryFile = `.sandcastle/logs/summary-issue-${issue.number}.md`;
-  // A run that crashed writes no summary, and the one left by an earlier run would mislead the next agent.
+function failure(summaryFile: string): Failed {
   rmSync(summaryFile, { force: true });
-  const failed = (reason: string, details?: { heading: string; file: string }): AttemptResult => {
+  return (reason, details) => {
     const message = existsSync(summaryFile) ? readFileSync(summaryFile, "utf8").trim() : "";
     const extra = details && existsSync(details.file) ? readFileSync(details.file, "utf8").trim() : "";
     return {
@@ -291,7 +318,75 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
       ].filter(Boolean).join("\n\n"),
     };
   };
-  const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason });
+}
+
+const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason });
+
+/**
+ * Reviews the branch's pull request and lets the implementer fix what the
+ * review finds, up to three reviews, then waits for CI. When CI fails after a
+ * rerun, the implementer gets the failing jobs' logs and the review starts
+ * over, up to two times.
+ * @param fix Runs the implementer on the branch with a feedback file, and returns its exit status.
+ * @returns The pull request as CI last checked it, once the review approves and CI passes, or why it did not get there.
+ */
+async function reviewAndCheck(
+  branch: string,
+  pr: PullRequest,
+  fix: (feedbackFile: string) => number | null,
+  failed: Failed,
+): Promise<{ outcome: "ready"; pr: PullRequest } | AttemptResult> {
+  for (let ciFix = 0; ; ciFix++) {
+    const findings = { heading: "The last review's findings:", file: `.sandcastle/reviews/pr-${pr.number}.md` };
+    for (let review = 1; ; review++) {
+      const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
+      if (verdict === 0) break;
+      if (verdict !== 3) {
+        return stopped(`the review of #${pr.number} could not run. See its output above and \`.sandcastle/logs/review-pr-${pr.number}-*.log\`.`);
+      }
+      if (review === MAX_REVIEWS) {
+        return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);
+      }
+      if (fix(findings.file) !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
+    }
+
+    const reviewed = openPullRequest(branch);
+    if (!reviewed) return stopped("the pull request closed during review.");
+    pr = reviewed;
+    if (pr.isDraft) gh(["pr", "ready", String(pr.number)]);
+    if (await checksPass(pr)) return { outcome: "ready", pr };
+    const ciFeedback = { heading: "The CI failure:", file: writeCiFeedback(pr) };
+    if (ciFix === MAX_CI_FIXES) {
+      return failed(`CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`, ciFeedback);
+    }
+    console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
+    if (fix(ciFeedback.file) !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
+  }
+}
+
+/**
+ * Squash-merges the pull request, if its head is still the commit CI checked,
+ * moves the pull requests stacked on it onto main, and deletes its branch.
+ */
+function merge(pr: PullRequest): AttemptResult {
+  try {
+    gh(["pr", "merge", String(pr.number), "--squash", "--match-head-commit", pr.headRefOid]);
+  } catch (error) {
+    return stopped(`merging #${pr.number} failed: ${(error as Error).message}`);
+  }
+  restackOnto(pr);
+  spawnSync("git", ["push", "--quiet", "origin", "--delete", pr.headRefName], { stdio: "inherit" });
+  return { outcome: "merged" };
+}
+
+/**
+ * One attempt at an issue, from implementing it, or picking up its open pull
+ * request, to the merge. The work's own failures come back as `failed`, so the
+ * factory can retry or split the issue; a failure of the factory or of GitHub
+ * comes back as `stopped`, because a retry would fail the same way.
+ */
+async function attempt(issue: Issue, branch: string, previousAttempt: string | undefined): Promise<AttemptResult> {
+  const failed = failure(`.sandcastle/logs/summary-issue-${issue.number}.md`);
 
   let pr = openPullRequest(branch);
   if (!pr) {
@@ -314,49 +409,13 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     return { outcome: "waiting" };
   }
 
-  for (let ciFix = 0; ; ciFix++) {
-    const findings = { heading: "The last review's findings:", file: `.sandcastle/reviews/pr-${pr.number}.md` };
-    for (let review = 1; ; review++) {
-      const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
-      if (verdict === 0) break;
-      if (verdict !== 3) {
-        return stopped(`the review of #${pr.number} could not run. See its output above and \`.sandcastle/logs/review-pr-${pr.number}-*.log\`.`);
-      }
-      if (review === MAX_REVIEWS) {
-        return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);
-      }
-      const fixed = tsx(".sandcastle/main.ts", [
-        String(issue.number), "--branch", branch, "--base", "main",
-        "--feedback", findings.file,
-      ]);
-      if (fixed !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
-    }
-
-    pr = openPullRequest(branch);
-    if (!pr) return stopped("the pull request closed during review.");
-    if (pr.isDraft) gh(["pr", "ready", String(pr.number)]);
-    if (await checksPass(pr)) break;
-    const ciFeedback = { heading: "The CI failure:", file: writeCiFeedback(pr) };
-    if (ciFix === MAX_CI_FIXES) {
-      return failed(`CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`, ciFeedback);
-    }
-    console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
-    const fixed = tsx(".sandcastle/main.ts", [
-      String(issue.number), "--branch", branch, "--base", "main",
-      "--feedback", ciFeedback.file,
-    ]);
-    if (fixed !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
-  }
-
-  try {
-    gh(["pr", "merge", String(pr.number), "--squash"]);
-  } catch (error) {
-    return stopped(`merging #${pr.number} failed: ${(error as Error).message}`);
-  }
-  console.log(`Merged #${pr.number} for #${issue.number}.`);
-  restackOnto(pr);
-  spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], { stdio: "inherit" });
-  return { outcome: "merged" };
+  const fix = (feedbackFile: string) =>
+    tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", "--feedback", feedbackFile]);
+  const landing = await reviewAndCheck(branch, pr, fix, failed);
+  if (landing.outcome !== "ready") return landing;
+  const result = merge(landing.pr);
+  if (result.outcome === "merged") console.log(`Merged #${landing.pr.number} for #${issue.number}.`);
+  return result;
 }
 
 /**
@@ -413,6 +472,84 @@ async function build(issue: Issue): Promise<BuildOutcome> {
     split: async (attempts) => splitIssue(issue, attempts),
     needsHuman: (reason) => needsHuman(issue.number, reason),
   });
+}
+
+/** The package files at a git ref, either of which may be missing. */
+function packageFiles(ref: string): PackageFiles {
+  const show = (file: string) => {
+    const shown = spawnSync("git", ["show", `${ref}:${file}`], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return shown.status === 0 ? shown.stdout : undefined;
+  };
+  return { manifest: show("package.json"), lockfile: show("package-lock.json") };
+}
+
+/** The runtime packages the branch on GitHub adds over main, fetching both first. */
+function runtimeAdditions(branch: string): string[] {
+  git(["fetch", "--quiet", "origin", "main", branch]);
+  return addedRuntimeDependencies(packageFiles("origin/main"), packageFiles(`origin/${branch}`));
+}
+
+/**
+ * Merges a Dependabot pull request. When Dependabot rebased the branch after
+ * its checks ran, the merge refuses the new head, and the factory leaves the
+ * pull request for the next pass, which checks the new head.
+ */
+function mergeDependabot(pr: PullRequest): AttemptResult {
+  const result = merge(pr);
+  if (result.outcome === "stopped" && openPullRequest(pr.headRefName)?.headRefOid !== pr.headRefOid) {
+    console.log(`The branch of #${pr.number} moved after its checks ran; the next pass takes its new head.`);
+    return { outcome: "waiting" };
+  }
+  return result;
+}
+
+/**
+ * Takes one Dependabot pull request as far as it goes: a merge with no agent
+ * run, or an agent's fix through review and CI to a merge. When it does not
+ * get there, it is labeled `needs-human` with the reason, and what the agent
+ * found, in a comment. It is not retried or split as an issue is, because the
+ * update is the whole change.
+ */
+async function updateDependency(pr: DependabotPullRequest): Promise<BuildOutcome["outcome"]> {
+  const branch = pr.headRefName;
+  console.log(`\n=== Dependabot #${pr.number} ${pr.title} ===`);
+  const leave = (result: AttemptResult): BuildOutcome["outcome"] => {
+    if (result.outcome === "merged") console.log(`Merged Dependabot #${pr.number}.`);
+    if (result.outcome === "merged" || result.outcome === "waiting") return result.outcome;
+    const found = result.outcome === "failed" && result.summary ? `\n\n${result.summary}` : "";
+    needsHuman(pr.number, `${result.reason}${found}`, "pull request");
+    return "needs-human";
+  };
+
+  const elsewhere = checkedOutElsewhere(branch);
+  if (elsewhere) {
+    return leave(stopped(`the branch \`${branch}\` is checked out in ${elsewhere}, so Sandcastle cannot use it. Remove that worktree on the factory's host, then take the \`${NEEDS_HUMAN}\` label off.`));
+  }
+
+  const update = parseUpdate(pr.title, pr.body);
+  const added = runtimeAdditions(branch);
+  const checksPassed = await checksPass(pr);
+  const authors = git(["log", "--format=%ae", `origin/main..origin/${branch}`]).split("\n").filter(Boolean);
+  const step = dependabotStep({ update, addedRuntimeDependencies: added, checksPassed, onlyDependabotCommits: onlyDependabotCommits(authors) });
+  if (step.action === "needs-human") return leave(stopped(step.reason));
+  if (step.action === "merge") return leave(mergeDependabot(pr));
+
+  console.log(`#${pr.number} goes to an agent because ${step.reason}`);
+  const failed = failure(`.sandcastle/logs/summary-pr-${pr.number}.md`);
+  const fix = (feedbackFile?: string) =>
+    tsx(".sandcastle/main.ts", [String(pr.number), "--pull-request", ...(feedbackFile ? ["--feedback", feedbackFile] : [])]);
+  const ciFailure = checksPassed ? undefined : { heading: "The CI failure:", file: writeCiFeedback(pr) };
+  if (fix(ciFailure?.file) !== 0) {
+    return leave(failed(`the agent's fix for #${pr.number} did not pass the repository's checks or did not finish. See the run log under \`.sandcastle/logs/\`.`, ciFailure));
+  }
+  const fixed = openPullRequest(branch);
+  if (!fixed) return leave(stopped("the pull request closed during the fix."));
+  const landing = await reviewAndCheck(branch, fixed, fix, failed);
+  if (landing.outcome !== "ready") return leave(landing);
+  // The agent's fix may have added a runtime dependency that Dependabot's update did not.
+  const addedByFix = runtimeAdditions(branch);
+  if (addedByFix.length > 0) return leave(stopped(runtimeDependencyReason(addedByFix)));
+  return leave(mergeDependabot(landing.pr));
 }
 
 async function pass() {
@@ -480,12 +617,50 @@ async function pass() {
     }
   }
 
-  const list = (numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
+  // Dependency updates go after the owner's issues, which they never block. A
+  // run limited to named issues leaves them for the next full pass.
+  if (only.length === 0) {
+    const { current, superseded } = newestPullRequests(
+      JSON.parse(
+        gh(["pr", "list", "--author", DEPENDABOT_AUTHOR, "--state", "open", "--limit", "100", "--json", "number,title,body,headRefName,headRefOid,baseRefName,isDraft,labels"]),
+      ) as DependabotPullRequest[],
+    );
+    for (const old of superseded) console.log(`Leaving Dependabot #${old.number} alone: a newer pull request updates the same dependency.`);
+    for (const pr of current) {
+      if (pr.labels.some((l) => l.name === NEEDS_HUMAN)) {
+        stuck.push(pr.number);
+        continue;
+      }
+      if (pr.baseRefName !== "main") {
+        waiting.push(`Dependabot #${pr.number} targets ${pr.baseRefName}, not main`);
+        continue;
+      }
+      const letSleep = keepAwake(spawn, process.pid);
+      let outcome: BuildOutcome["outcome"];
+      try {
+        outcome = await updateDependency(pr);
+      } catch (error) {
+        // One pull request the factory cannot handle must not hold back the rest on every pass.
+        needsHuman(pr.number, `the factory failed on it: ${(error as Error).message}`, "pull request");
+        outcome = "needs-human";
+      } finally {
+        letSleep();
+      }
+      if (outcome === "merged") merged.push(pr.number);
+      else if (outcome === "needs-human") stuck.push(pr.number);
+      else waiting.push(`Dependabot #${pr.number} waits for its new head's checks`);
+    }
+    // A flake filed during a Dependabot pull request's checks waits for the next
+    // pass, which puts it first.
+    filedFlakes.length = 0;
+  }
+
+  const list =(numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
   console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
   console.log(`  Merged: ${list(merged)}`);
   console.log(`  Split: ${split.length ? split.join("; ") : "none"}`);
   console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
-  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each issue's last comment): ${list(stuck)}`);
+  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each one's last comment): ${list(stuck)}`);
 }
 
 do {
