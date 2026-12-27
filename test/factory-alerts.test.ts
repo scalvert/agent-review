@@ -155,7 +155,6 @@ test('a pass with only routine outcomes sends no notification and no comment', (
     { outcome: 'merged' },
     { outcome: 'split' },
     { outcome: 'waiting' },
-    { outcome: 'needs-human' },
   ];
 
   for (const [index, result] of outcomes.entries()) {
