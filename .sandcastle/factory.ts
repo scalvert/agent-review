@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
+import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { keepAwake } from "./service.ts";
 
 /**
@@ -19,13 +20,18 @@ import { keepAwake } from "./service.ts";
  * the pull request), review it with a second agent (`review.ts`), let the
  * implementer fix what the review found, up to three reviews, and wait for CI.
  * When CI fails after a rerun, the implementer gets the failing jobs' logs as
- * feedback and the review starts over, up to two times. Then squash-merge. An
+ * feedback and the review starts over, up to two times. A check that fails and
+ * then passes on the rerun is a flake: the factory files an issue labeled
+ * `flake` for it and does not hold the pull request back. Then squash-merge. An
  * issue that cannot get there is labeled `needs-human`, with the reason in a
  * comment, and the factory moves on.
  *
  * An issue whose body has a line such as `Depends on #12, #13` waits, without
  * a label, until those issues are closed. Issues merged earlier in the same
  * pass count as closed, so a chain of issues can land in one pass.
+ *
+ * Flake issues go first, including one filed during the pass, because until
+ * it is fixed every pull request can hit it. The rest go oldest first.
  *
  * Only issues opened by the repository's owner are eligible, because the
  * agent acts on an issue's text and the repository is public. An issue marked
@@ -93,6 +99,10 @@ process.on("SIGINT", () => process.exit(130));
 
 const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
 gh(["label", "create", NEEDS_HUMAN, "--color", "d93f0b", "--force", "--description", "The factory could not finish this; a person decides"]);
+gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--description", "A check that failed and passed on a rerun of the same commit"]);
+
+/** Flake issues filed since the pass last looked, so it can put them first. */
+const filedFlakes: number[] = [];
 
 function needsHuman(issue: number, reason: string): "needs-human" {
   console.error(`#${issue}: ${reason}`);
@@ -112,23 +122,45 @@ function openPullRequest(branch: string): PullRequest | undefined {
  * Waits for the pull request's checks, reading their state after each event
  * from `gh event listen`, or after 45 seconds without one, so a merge follows
  * the last passing check within a minute. Failed jobs get one rerun, for
- * flaky tests.
+ * flaky tests. When the rerun passes, the failure becomes a flake issue and
+ * the pull request counts as passed.
  */
 async function checksPass(pr: PullRequest): Promise<boolean> {
   // GitHub takes a moment to register a new push's checks; read too early, there are none and the pull request looks green.
   await sleep(20_000);
   const events = eventWaiter(() => spawn("gh", ["event", "listen"], { stdio: ["ignore", "pipe", "ignore"] }), 45_000);
+  // The rerun replaces the failed attempt's log, so it is read before the rerun starts.
+  let firstFailureLog = "";
   try {
-    return await waitForChecks({
+    const outcome = await waitForChecks({
       read: () =>
         JSON.parse(gh(["pr", "view", String(pr.number), "--json", "statusCheckRollup", "--jq", ".statusCheckRollup"]) || "[]") as RollupEntry[],
       rerunFailed: () => {
-        const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
+        const runId = latestRunId(pr);
+        firstFailureLog = failedLog(runId);
         console.log(`Checks failed on #${pr.number}; rerunning the failed jobs of run ${runId} once.`);
         gh(["run", "rerun", runId, "--failed"]);
       },
       nextEvent: events.next,
     });
+    if (outcome.passed && outcome.flakyChecks.length > 0) {
+      const flake = fileFlake(
+        { checks: outcome.flakyChecks, log: firstFailureLog, commit: pr.headRefOid, pullRequest: pr.number },
+        {
+          openFlakes: () =>
+            JSON.parse(gh(["issue", "list", "--state", "open", "--label", FLAKE_LABEL, "--limit", "200", "--json", "number,title"])) as {
+              number: number;
+              title: string;
+            }[],
+          create: (issue) =>
+            Number(/(\d+)\s*$/.exec(gh(["issue", "create", "--label", FLAKE_LABEL, "--title", issue.title, "--body-file", "-"], issue.body))?.[1]),
+          comment: (issue, body) => gh(["issue", "comment", String(issue), "--body-file", "-"], body),
+        },
+      );
+      console.log(`${outcome.flakyChecks.join(", ")} failed and then passed on #${pr.number}; ${flake.filed ? "filed" : "added it to"} flake issue #${flake.number}.`);
+      if (flake.filed) filedFlakes.push(flake.number);
+    }
+    return outcome.passed;
   } finally {
     events.stop();
   }
@@ -211,17 +243,20 @@ function dropEmptyBranch(branch: string) {
   console.log(`Deleted ${branch}: it had no commits beyond main, so the run starts from the current main.`);
 }
 
+/** The id of the latest workflow run on the pull request's branch. */
+function latestRunId(pr: PullRequest): string {
+  return gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
+}
+
+/** The failed jobs' logs of a run's latest attempt, or why they could not be read. */
+function failedLog(runId: string): string {
+  const failed = spawnSync("gh", ["run", "view", runId, "--log-failed"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return failed.stdout || failed.stderr || "The failed jobs' logs could not be read.";
+}
+
 /** Writes the failed jobs' logs of the pull request's latest run as feedback for the implementer. */
 function writeCiFeedback(pr: PullRequest): string {
-  const runId = gh(["run", "list", "--branch", pr.headRefName, "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId"]);
-  const failed = spawnSync("gh", ["run", "view", runId, "--log-failed"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const log = (failed.stdout || failed.stderr || "The failed jobs' logs could not be read.")
-    // Colour codes are noise to the agent, and main.ts refuses text that looks like a shell expression.
-    .replace(/(?:\x1b|\^\[)\[[0-9;]*m/g, "")
-    .replaceAll("!`", "! `")
-    .split("\n")
-    .slice(-CI_LOG_LINES)
-    .join("\n");
+  const log = cleanLog(failedLog(latestRunId(pr)), CI_LOG_LINES);
   const file = `.sandcastle/reviews/ci-pr-${pr.number}.md`;
   writeFileSync(
     file,
@@ -308,21 +343,23 @@ async function build(issue: Issue): Promise<Outcome> {
 }
 
 async function pass() {
-  const issues = (
+  const issues = queueOrder(
     JSON.parse(
       gh(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,author,labels"]),
-    ) as Issue[]
-  ).sort((a, b) => a.number - b.number);
+    ) as Issue[],
+  );
   const open = new Set(issues.map((i) => i.number));
+  // A pass that threw may have left flakes here, and this pass's issue list already holds them.
+  filedFlakes.length = 0;
 
-  const queue = only.length
+  let queue = only.length
     ? only.map((n) => issues.find((i) => i.number === n)).filter((i): i is Issue => Boolean(i))
     : issues;
 
   const merged: number[] = [];
   const waiting: string[] = [];
   const stuck: number[] = [];
-  for (const issue of queue) {
+  for (let issue = queue.shift(); issue; issue = queue.shift()) {
     if (issue.author.login !== owner) continue;
     if (/\*\*Owner task|do this one by hand/i.test(issue.body)) continue;
     if (issue.labels.some((l) => l.name === NEEDS_HUMAN)) {
@@ -349,6 +386,16 @@ async function pass() {
       stuck.push(issue.number);
     } else {
       waiting.push(`#${issue.number} waits on its stacked pull request`);
+    }
+    // A flake filed during this issue's checks goes ahead of the issues still
+    // queued. A run limited to named issues leaves it for the next full pass.
+    const flakes = filedFlakes.splice(0);
+    if (flakes.length > 0 && only.length === 0) {
+      const filed = flakes.map(
+        (number) => JSON.parse(gh(["issue", "view", String(number), "--json", "number,title,body,author,labels"])) as Issue,
+      );
+      for (const flake of filed) open.add(flake.number);
+      queue = queueOrder([...queue, ...filed]);
     }
   }
 

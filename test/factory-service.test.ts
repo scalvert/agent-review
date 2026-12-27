@@ -501,14 +501,14 @@ test('checks are pending while any runs, failed when a finished one failed, and 
 test('the wait ends as passed on the first read after the last check passes', async () => {
   const reads = [[{ name: 'test', status: 'IN_PROGRESS' }], [run('test', 'SUCCESS')]];
   let events = 0;
-  const passed = await waitForChecks({
+  const outcome = await waitForChecks({
     read: () => reads[Math.min(events, reads.length - 1)] ?? [],
     rerunFailed: () => assert.fail('nothing failed'),
     nextEvent: async () => {
       events++;
     },
   });
-  assert.equal(passed, true);
+  assert.deepEqual(outcome, { passed: true, flakyChecks: [] });
   assert.equal(events, 1);
 });
 
@@ -517,7 +517,7 @@ test('a repeated event with the same failure reruns the failed jobs only once', 
   const reads = [first, first, first, [run('test', 'SUCCESS', '2026-12-26T10:05:00Z')]];
   let events = 0;
   let reruns = 0;
-  const passed = await waitForChecks({
+  const outcome = await waitForChecks({
     read: () => reads[Math.min(events, reads.length - 1)] ?? [],
     rerunFailed: () => {
       reruns++;
@@ -526,7 +526,7 @@ test('a repeated event with the same failure reruns the failed jobs only once', 
       events++;
     },
   });
-  assert.equal(passed, true);
+  assert.deepEqual(outcome, { passed: true, flakyChecks: ['test'] });
   assert.equal(reruns, 1);
 });
 
@@ -538,7 +538,7 @@ test('a failure after the rerun ends the wait as failed', async () => {
   ];
   let events = 0;
   let reruns = 0;
-  const passed = await waitForChecks({
+  const outcome = await waitForChecks({
     read: () => reads[Math.min(events, reads.length - 1)] ?? [],
     rerunFailed: () => {
       reruns++;
@@ -547,7 +547,7 @@ test('a failure after the rerun ends the wait as failed', async () => {
       events++;
     },
   });
-  assert.equal(passed, false);
+  assert.deepEqual(outcome, { passed: false, flakyChecks: [] });
   assert.equal(reruns, 1);
 });
 

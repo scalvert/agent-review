@@ -21,6 +21,8 @@ export interface ChecksState {
   state: "pending" | "passed" | "failed";
   /** One line per failed check, which changes when a rerun finishes. */
   failures: string[];
+  /** The failed checks' names. */
+  failedChecks: string[];
 }
 
 const PASSING = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
@@ -36,18 +38,31 @@ const PENDING_STATUSES = new Set(["PENDING", "EXPECTED"]);
 export function checksState(rollup: RollupEntry[]): ChecksState {
   let pending = false;
   const failures: string[] = [];
+  const failedChecks: string[] = [];
   for (const entry of rollup) {
     const name = entry.name ?? entry.context ?? "unnamed check";
     if (entry.state !== undefined) {
       if (PENDING_STATUSES.has(entry.state)) pending = true;
-      else if (entry.state !== "SUCCESS") failures.push(`${name} ${entry.startedAt ?? ""}`.trim());
+      else if (entry.state !== "SUCCESS") {
+        failures.push(`${name} ${entry.startedAt ?? ""}`.trim());
+        failedChecks.push(name);
+      }
     } else if (entry.status !== "COMPLETED") {
       pending = true;
     } else if (!PASSING.has(entry.conclusion ?? "")) {
       failures.push(`${name} ${entry.completedAt ?? ""}`.trim());
+      failedChecks.push(name);
     }
   }
-  return { state: pending ? "pending" : failures.length > 0 ? "failed" : "passed", failures };
+  return { state: pending ? "pending" : failures.length > 0 ? "failed" : "passed", failures, failedChecks };
+}
+
+/** How the wait for a pull request's checks ended. */
+export interface ChecksOutcome {
+  /** True when every check passed, on the first run or on the rerun. */
+  passed: boolean;
+  /** The checks that failed and then passed on the rerun of the same commit. */
+  flakyChecks: string[];
 }
 
 /** What {@link waitForChecks} needs from GitHub. */
@@ -63,22 +78,23 @@ export interface WaitForChecksOptions {
 /**
  * Waits until the pull request's checks pass or fail. A first failure gets
  * one rerun of the failed jobs; the same failure read again after a later
- * event is the one already rerun, so it changes nothing.
+ * event is the one already rerun, so it changes nothing. Checks that failed
+ * and then passed on the rerun are flaky.
  * @param options How to read the checks, rerun them and wait for an event.
- * @returns True when the checks passed, false when they failed after the rerun.
+ * @returns Whether the checks passed, and which of them were flaky.
  */
-export async function waitForChecks(options: WaitForChecksOptions): Promise<boolean> {
-  let rerun = false;
+export async function waitForChecks(options: WaitForChecksOptions): Promise<ChecksOutcome> {
+  let rerunChecks: string[] = [];
   let rerunFailures: string | undefined;
   for (;;) {
-    const { state, failures } = checksState(options.read());
-    if (state === "passed") return true;
+    const { state, failures, failedChecks } = checksState(options.read());
+    if (state === "passed") return { passed: true, flakyChecks: rerunChecks };
     if (state === "failed") {
       const signature = failures.join("\n");
       if (signature !== rerunFailures) {
-        if (rerun) return false;
+        if (rerunFailures !== undefined) return { passed: false, flakyChecks: [] };
         options.rerunFailed();
-        rerun = true;
+        rerunChecks = failedChecks;
         rerunFailures = signature;
       }
     }
