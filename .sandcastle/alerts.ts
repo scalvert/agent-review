@@ -202,7 +202,7 @@ export type AlertOutcome =
 export function outcomeAlert(issue: number, result: AlertOutcome): string | undefined {
   if (result.outcome !== "needs-taste") return undefined;
   const where = result.pullRequest === undefined ? "its issue" : `draft pull request #${result.pullRequest}`;
-  return `#${issue} needs your decision, and the factory moved on to other issues. The question, also at the top of ${where}: ${result.question} Take the \`${NEEDS_TASTE}\` label off when you have answered.`;
+  return `#${issue} needs your decision, and the factory moved on to other issues. The question, also at the top of ${where}: ${result.question} Answer in a comment on ${where}, then take the \`${NEEDS_TASTE}\` label off. The implementer applies your answer before the review.`;
 }
 
 /**
@@ -225,7 +225,7 @@ export function needsHumanAlert(issue: number, reason: string): string {
  */
 export function waitingOnOwner(issue: number, label: string): string {
   return label === NEEDS_TASTE
-    ? `#${issue} needs your decision. The question heads its draft pull request.`
+    ? `#${issue} needs your decision. Answer in a comment, then take the \`${NEEDS_TASTE}\` label off.`
     : `#${issue} needs a person. Its last comment says why.`;
 }
 
@@ -252,9 +252,95 @@ const QUESTION_END = "\n\n---\n\n";
  * @returns The body as Markdown.
  */
 export function draftBody(question: string, body: string): string {
+  return `${QUESTION_HEADING} ${question}${QUESTION_END}${withoutQuestion(body)}`;
+}
+
+/**
+ * The question at the top of a pull request's body, which waits for the
+ * owner's answer.
+ * @param body The pull request's body.
+ * @returns The question block's text, or undefined when the body has none.
+ */
+export function pendingQuestion(body: string): string | undefined {
   const end = body.indexOf(QUESTION_END);
-  const rest = body.startsWith(QUESTION_HEADING) && end !== -1 ? body.slice(end + QUESTION_END.length) : body;
-  return `${QUESTION_HEADING} ${question}${QUESTION_END}${rest}`;
+  if (!body.startsWith(QUESTION_HEADING) || end === -1) return undefined;
+  return body.slice(QUESTION_HEADING.length, end).trim();
+}
+
+/**
+ * A pull request's body without the question block, for when the owner has
+ * answered, so the merged pull request does not still ask for a decision.
+ * @param body The pull request's body, with or without a question.
+ * @returns The body after the question block, or the body unchanged when it has none.
+ */
+export function withoutQuestion(body: string): string {
+  return pendingQuestion(body) === undefined ? body : body.slice(body.indexOf(QUESTION_END) + QUESTION_END.length);
+}
+
+/** How the factory's comment on an issue starts when the question has no pull request to head. */
+export const TASTE_COMMENT = "This change needs the owner's decision:";
+
+/** A comment or review on the issue or its pull request. */
+export interface Reply {
+  /** The GitHub login that wrote it. */
+  author: string;
+  body: string;
+  /** When it was written, as an ISO time. */
+  createdAt: string;
+  /** Where it was written, such as `pull request #90`. */
+  where: string;
+}
+
+/** What the factory reads to find the owner's answer to a question. */
+export interface TasteThread {
+  /** The owner's GitHub login. Only their replies count, because the repository is public. */
+  owner: string;
+  /** When the factory last labeled the issue {@link NEEDS_TASTE}, or undefined when it never did. */
+  askedAt: string | undefined;
+  /** The open pull request's body, or undefined when the issue has no open pull request. */
+  pullRequestBody: string | undefined;
+  /** The comments and reviews on the issue and its pull request. */
+  replies: Reply[];
+}
+
+/** The owner's answer, ready for the implementer. */
+export interface TasteAnswer {
+  /** The question the implementer asked. */
+  question: string;
+  /** The question and the owner's replies, as feedback for the implementer. */
+  feedback: string;
+}
+
+/**
+ * The owner's answer to the question an issue waited on, so the implementer
+ * applies it before the review. Without this the factory would review and
+ * merge the change as proposed, whatever the owner replied. The owner answers
+ * in comments on the pull request or the issue, and takes the label off. A
+ * label taken off with no reply accepts the change as proposed.
+ * @param thread The owner, when the factory asked, the pull request's body and the replies.
+ * @returns The question and the feedback, or undefined when no question waits for an answer.
+ */
+export function tasteAnswer(thread: TasteThread): TasteAnswer | undefined {
+  const since = thread.askedAt ?? "";
+  const byOwner = thread.replies
+    .filter((reply) => reply.author === thread.owner && reply.createdAt >= since)
+    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
+  // An open pull request without the question has had the answer applied, so
+  // an older question on the issue no longer counts.
+  const question =
+    thread.pullRequestBody === undefined
+      ? thread.askedAt === undefined
+        ? undefined
+        : byOwner.findLast((reply) => reply.body.startsWith(TASTE_COMMENT))?.body.slice(TASTE_COMMENT.length).trim()
+      : pendingQuestion(thread.pullRequestBody);
+  if (question === undefined) return undefined;
+  // The factory runs as the owner, so its own question comment reads as theirs.
+  const answers = byOwner.filter((reply) => !reply.body.startsWith(TASTE_COMMENT));
+  const replies =
+    answers.length > 0
+      ? answers.map((reply) => `On ${reply.where}, at ${reply.createdAt}:\n\n${reply.body.trim()}`).join("\n\n")
+      : "The owner took the `needs-taste` label off without a written reply, which accepts the change as proposed.";
+  return { question, feedback: [`You asked the owner: ${question}`, "The owner's answer:", replies].join("\n\n") };
 }
 
 /** An open milestone, as the release check reads it. */

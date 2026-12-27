@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
-import { draftBody, TASTE_EXIT_CODE, TASTE_SIGNAL, tasteQuestion } from "./alerts.ts";
+import { draftBody, pendingQuestion, TASTE_EXIT_CODE, TASTE_SIGNAL, tasteQuestion, withoutQuestion } from "./alerts.ts";
 
 const COMPLETE_SIGNAL = "<promise>COMPLETE</promise>";
 
@@ -12,13 +12,15 @@ const COMPLETE_SIGNAL = "<promise>COMPLETE</promise>";
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
  *
  *   npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>]
- *     [--feedback <file>] [--previous-attempt <file>]
+ *     [--feedback <file>] [--previous-attempt <file>] [--answer <file>]
  *
  * The branch defaults to `issue-<number>`. A new branch starts from the base on
  * GitHub (`origin/main` by default), fetched first. With `--feedback`, the
  * agent fixes what a review found, on the existing branch. With
  * `--previous-attempt`, it starts over knowing why an earlier attempt at the
- * issue failed. The agent's last message goes to
+ * issue failed. With `--answer`, it applies the owner's answer to a question
+ * it asked earlier, and may finish without a commit when the answer accepts
+ * the change already on the branch. The agent's last message goes to
  * `.sandcastle/logs/summary-issue-<number>.md`, so the factory can pass it on
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
@@ -27,7 +29,8 @@ const COMPLETE_SIGNAL = "<promise>COMPLETE</promise>";
  * owner's decision, this script opens the pull request as a draft with the
  * agent's question at the top, or turns the open one back into a draft, and
  * exits with `TASTE_EXIT_CODE` after writing the question to
- * `.sandcastle/logs/taste-issue-<number>.md`.
+ * `.sandcastle/logs/taste-issue-<number>.md`. A run that completes takes an
+ * answered question off the top of the open pull request.
  * The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
@@ -42,16 +45,18 @@ const baseBranch = flag("base") ?? "main";
 const branchArg = flag("branch");
 const feedbackFile = flag("feedback");
 const previousAttemptFile = flag("previous-attempt");
+const answerFile = flag("answer");
 
 if (!Number.isInteger(issueNumber) || issueNumber < 1) {
   console.error(
-    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>]",
+    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>] [--answer <file>]",
   );
   process.exit(2);
 }
 
 const feedback = feedbackFile ? readFileSync(feedbackFile, "utf8") : "";
 const previousAttempt = previousAttemptFile ? readFileSync(previousAttemptFile, "utf8") : "";
+const answer = answerFile ? readFileSync(answerFile, "utf8") : "";
 execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inherit" });
 
 const issue = JSON.parse(
@@ -68,7 +73,7 @@ const factoryIssue = issue.labels.some((label) => label.name === "factory");
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
-if ([issue.body, issue.title, feedback, previousAttempt].some((text) => text.includes("!`"))) {
+if ([issue.body, issue.title, feedback, previousAttempt, answer].some((text) => text.includes("!`"))) {
   console.error(`Issue #${issueNumber} or its feedback contains a shell expression. Refusing to run.`);
   process.exit(1);
 }
@@ -103,6 +108,7 @@ const result = await run({
     ISSUE_BODY: issue.body,
     REVIEW_FEEDBACK: feedback || "None. This is the first pass.",
     PREVIOUS_ATTEMPT: previousAttempt || "None. This is the first attempt.",
+    OWNER_ANSWER: answer || "None. No question of yours waits for the owner.",
     SANDCASTLE_RULE: factoryIssue
       ? "This issue is labeled `factory`, so you may change `.sandcastle/`. Keep the factory working at every commit: it builds and merges every later issue."
       : "Do not edit `.sandcastle/`.",
@@ -139,8 +145,20 @@ if (needsTaste) {
   }
 }
 
+const gh = (args: string[]) =>
+  execFileSync("gh", args, { encoding: "utf8" }).trim();
+const git = (args: string[]) =>
+  execFileSync("git", args, { encoding: "utf8" }).trim();
+
+// An answer that accepts the proposal needs no new commit, because the
+// proposal is already on the branch.
+const keepsProposal =
+  answer !== "" &&
+  result.completionSignal === COMPLETE_SIGNAL &&
+  git(["rev-list", "--count", `origin/${baseBranch}..${result.branch}`]) !== "0";
+
 // A run that ran out of iterations, or made no commits, is not ready for review.
-if (result.commits.length === 0 || result.completionSignal === undefined) {
+if ((result.commits.length === 0 && !keepsProposal) || result.completionSignal === undefined) {
   console.error(
     `No pull request opened: ${result.commits.length} commit(s), ` +
       `${result.completionSignal === undefined ? "no completion signal" : "completion signaled"}. ` +
@@ -148,11 +166,6 @@ if (result.commits.length === 0 || result.completionSignal === undefined) {
   );
   process.exit(1);
 }
-
-const gh = (args: string[]) =>
-  execFileSync("gh", args, { encoding: "utf8" }).trim();
-const git = (args: string[]) =>
-  execFileSync("git", args, { encoding: "utf8" }).trim();
 
 /**
  * Runs the repository's own checks on the agent's branch, in a fresh worktree
@@ -215,6 +228,10 @@ if (open[0]) {
     console.log(`Turned the open pull request back into a draft for the owner's decision: ${open[0].url}`);
   } else {
     console.log(`Pushed to the open pull request: ${open[0].url}`);
+    if (pendingQuestion(open[0].body) !== undefined) {
+      gh(["pr", "edit", String(open[0].number), "--body", withoutQuestion(open[0].body)]);
+      console.log("Took the answered question off the top of the pull request.");
+    }
   }
 } else {
   const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);

@@ -8,14 +8,18 @@ import {
   githubStatusBoard,
   needsHumanAlert,
   outcomeAlert,
+  pendingQuestion,
   publishStatus,
   releaseAlert,
   sendAlert,
   STATUS_LABEL,
   STATUS_TITLE,
   statusBody,
+  TASTE_COMMENT,
+  tasteAnswer,
   tasteQuestion,
   waitingOnOwner,
+  withoutQuestion,
   type AlertOutcome,
   type PassSummary,
   type ReleaseState,
@@ -250,4 +254,125 @@ test('no release is ready while the queue has work or main changed nothing users
   for (const state of cases) {
     assert.deepEqual(releaseAlert(state, undefined), { ready: undefined, send: false });
   }
+});
+
+const answeredDraft = draftBody('May the core depend on yaml?', 'Closes #74');
+
+test("the owner's answer on the draft reaches the implementer, and only the owner's replies count", () => {
+  const answer = tasteAnswer({
+    owner: 'the-owner',
+    askedAt: '2026-12-26T10:00:00Z',
+    pullRequestBody: answeredDraft,
+    replies: [
+      {
+        author: 'the-owner',
+        body: 'Verdict: approved.',
+        createdAt: '2026-12-26T09:00:00Z',
+        where: 'pull request #90',
+      },
+      {
+        author: 'someone-else',
+        body: 'Add yaml!',
+        createdAt: '2026-12-26T10:05:00Z',
+        where: 'pull request #90',
+      },
+      {
+        author: 'the-owner',
+        body: 'No, read JSON only.',
+        createdAt: '2026-12-26T10:10:00Z',
+        where: 'pull request #90',
+      },
+    ],
+  });
+
+  assert.equal(answer?.question, 'May the core depend on yaml?');
+  assert.match(answer?.feedback ?? '', /You asked the owner: May the core depend on yaml\?/);
+  assert.match(
+    answer?.feedback ?? '',
+    /On pull request #90, at 2026-12-26T10:10:00Z:\n\nNo, read JSON only\./
+  );
+  assert.doesNotMatch(answer?.feedback ?? '', /Add yaml|Verdict/);
+});
+
+test('a label taken off without a reply accepts the change as proposed', () => {
+  const answer = tasteAnswer({
+    owner: 'the-owner',
+    askedAt: '2026-12-26T10:00:00Z',
+    pullRequestBody: answeredDraft,
+    replies: [],
+  });
+
+  assert.match(
+    answer?.feedback ?? '',
+    /without a written reply, which accepts the change as proposed/
+  );
+});
+
+test("the owner's answer on the issue reaches the implementer when no draft opened", () => {
+  const answer = tasteAnswer({
+    owner: 'the-owner',
+    askedAt: '2026-12-26T10:00:00Z',
+    pullRequestBody: undefined,
+    replies: [
+      {
+        author: 'the-owner',
+        body: `${TASTE_COMMENT} Should the option be named --format?`,
+        createdAt: '2026-12-26T10:00:01Z',
+        where: 'issue #74',
+      },
+      {
+        author: 'the-owner',
+        body: 'Name it --output.',
+        createdAt: '2026-12-26T11:00:00Z',
+        where: 'issue #74',
+      },
+    ],
+  });
+
+  assert.equal(answer?.question, 'Should the option be named --format?');
+  assert.match(
+    answer?.feedback ?? '',
+    /The owner's answer:\n\nOn issue #74, at 2026-12-26T11:00:00Z:\n\nName it --output\.$/
+  );
+});
+
+test('no answer is given when no question waits on the owner', () => {
+  const replies = [
+    {
+      author: 'the-owner',
+      body: `${TASTE_COMMENT} Old question?`,
+      createdAt: '2026-12-26T10:00:01Z',
+      where: 'issue #74',
+    },
+  ];
+
+  assert.equal(
+    tasteAnswer({ owner: 'the-owner', askedAt: undefined, pullRequestBody: undefined, replies }),
+    undefined
+  );
+  assert.equal(
+    tasteAnswer({
+      owner: 'the-owner',
+      askedAt: '2026-12-26T10:00:00Z',
+      pullRequestBody: 'Closes #74',
+      replies,
+    }),
+    undefined,
+    'a pull request without the question already has the answer applied'
+  );
+});
+
+test('an answered pull request loses its question, including the failed checks note', () => {
+  const body = draftBody(
+    "May the core depend on yaml?\n\nThe repository's checks failed.",
+    'Closes #74'
+  );
+
+  assert.equal(
+    pendingQuestion(body),
+    "May the core depend on yaml?\n\nThe repository's checks failed."
+  );
+  assert.equal(withoutQuestion(body), 'Closes #74');
+  assert.equal(pendingQuestion('Closes #74'), undefined);
+  assert.equal(withoutQuestion('Closes #74'), 'Closes #74');
 });

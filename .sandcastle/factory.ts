@@ -8,15 +8,20 @@ import {
   needsHumanAlert,
   NEEDS_TASTE,
   outcomeAlert,
+  pendingQuestion,
   publishStatus,
   releaseAlert,
   sendAlert,
   STATUS_LABEL,
+  TASTE_COMMENT,
   TASTE_EXIT_CODE,
+  tasteAnswer,
   tasteQuestion,
   waitingOnOwner,
   type PassSummary,
   type ReleaseState,
+  type Reply,
+  type TasteAnswer,
 } from "./alerts.ts";
 import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
@@ -67,7 +72,10 @@ import { keepAwake } from "./service.ts";
  *
  * When the implementer finds that a change needs the owner's decision, its
  * pull request waits as a draft with the question at the top, the issue gets
- * the `needs-taste` label and the factory moves on. The factory alerts the
+ * the `needs-taste` label and the factory moves on. The owner answers in a
+ * comment and takes the label off. The next pass gives the implementer the
+ * question and the owner's replies before the review, and the implementer's
+ * run takes the question off the pull request. The factory alerts the
  * owner, with a macOS notification and a comment on the status issue, only
  * for that, for an issue labeled `needs-human`, and when a release is ready.
  */
@@ -305,6 +313,35 @@ function writeCiFeedback(pr: PullRequest): string {
 }
 
 /**
+ * The owner's answer to the question the issue last waited on, read from
+ * GitHub, or undefined when no question waits for one.
+ */
+function ownerAnswer(issue: Issue, pr: PullRequest | undefined): TasteAnswer | undefined {
+  const labeledAt = gh([
+    "api", "--paginate", `repos/{owner}/{repo}/issues/${issue.number}/timeline`,
+    "--jq", `.[] | select(.event == "labeled" and .label.name == "${NEEDS_TASTE}") | .created_at`,
+  ]).split("\n").filter(Boolean).at(-1);
+  const pullRequestBody = pr ? gh(["pr", "view", String(pr.number), "--json", "body", "--jq", ".body"]) : undefined;
+  const asked = pullRequestBody === undefined ? labeledAt !== undefined : pendingQuestion(pullRequestBody) !== undefined;
+  if (!asked) return undefined;
+  interface Written { author: { login: string }; body: string; createdAt?: string; submittedAt?: string }
+  const asReplies = (written: Written[], where: string): Reply[] =>
+    written
+      .filter((entry) => entry.body.trim() !== "")
+      .map((entry) => ({ author: entry.author.login, body: entry.body, createdAt: entry.createdAt ?? entry.submittedAt ?? "", where }));
+  const onIssue = JSON.parse(gh(["issue", "view", String(issue.number), "--json", "comments"])) as { comments: Written[] };
+  const replies = asReplies(onIssue.comments, `issue #${issue.number}`);
+  if (pr) {
+    const onPullRequest = JSON.parse(gh(["pr", "view", String(pr.number), "--json", "comments,reviews"])) as {
+      comments: Written[];
+      reviews: Written[];
+    };
+    replies.push(...asReplies([...onPullRequest.comments, ...onPullRequest.reviews], `pull request #${pr.number}`));
+  }
+  return tasteAnswer({ owner, askedAt: labeledAt, pullRequestBody, replies });
+}
+
+/**
  * One attempt at an issue, from implementing it, or picking up its open pull
  * request, to the merge. The work's own failures come back as `failed`, so the
  * factory can retry or split the issue; a failure of the factory or of GitHub
@@ -321,6 +358,18 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     question: existsSync(questionFile) ? readFileSync(questionFile, "utf8").trim() : tasteQuestion(""),
     pullRequest: openPullRequest(branch)?.number,
   });
+  const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason });
+
+  let pr = openPullRequest(branch);
+  const answer = ownerAnswer(issue, pr);
+  const answerArguments: string[] = [];
+  if (answer) {
+    const answerFile = `.sandcastle/logs/answer-issue-${issue.number}.md`;
+    mkdirSync(".sandcastle/logs", { recursive: true });
+    writeFileSync(answerFile, answer.feedback);
+    answerArguments.push("--answer", answerFile);
+    console.log(`#${issue.number}: the owner answered "${answer.question}", so the implementer applies the answer first.`);
+  }
   const failed = (reason: string, details?: { heading: string; file: string }): AttemptResult => {
     const message = existsSync(summaryFile) ? readFileSync(summaryFile, "utf8").trim() : "";
     const extra = details && existsSync(details.file) ? readFileSync(details.file, "utf8").trim() : "";
@@ -330,12 +379,12 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
       summary: [
         message ? `The implementer's last message:\n\n${message}` : "",
         extra ? `${details?.heading}\n\n${extra}` : "",
+        // A retry starts from main, without the pull request the owner answered on, so the answer travels in the summary.
+        answer ? `The owner's answer to your earlier question:\n\n${answer.feedback}` : "",
       ].filter(Boolean).join("\n\n"),
     };
   };
-  const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason });
 
-  let pr = openPullRequest(branch);
   if (!pr) {
     dropEmptyBranch(branch);
     let previousAttemptArguments: string[] = [];
@@ -345,13 +394,23 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
       writeFileSync(file, previousAttempt);
       previousAttemptArguments = ["--previous-attempt", file];
     }
-    const implemented = tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", ...previousAttemptArguments]);
+    const implemented = tsx(".sandcastle/main.ts", [
+      String(issue.number), "--branch", branch, "--base", "main",
+      ...previousAttemptArguments, ...answerArguments,
+    ]);
     if (implemented === TASTE_EXIT_CODE) return needsTaste();
     if (implemented !== 0) {
       return failed("the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
     }
     pr = openPullRequest(branch);
     if (!pr) return failed("no open pull request was found after the run.");
+  } else if (answer) {
+    // The draft still holds the proposal the owner answered, so the implementer applies the answer before the review sees it.
+    const applied = tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", ...answerArguments]);
+    if (applied === TASTE_EXIT_CODE) return needsTaste();
+    if (applied !== 0) return failed(`the implementer could not apply the owner's answer on #${pr.number}.`);
+    pr = openPullRequest(branch);
+    if (!pr) return stopped("the pull request closed while the implementer applied the owner's answer.");
   }
   if (pr.baseRefName !== "main") {
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
@@ -545,7 +604,7 @@ async function pass() {
     } else if (result.outcome === "needs-taste") {
       gh(["issue", "edit", String(issue.number), "--add-label", NEEDS_TASTE]);
       if (result.pullRequest === undefined) {
-        gh(["issue", "comment", String(issue.number), "--body-file", "-"], `This change needs the owner's decision: ${result.question}`);
+        gh(["issue", "comment", String(issue.number), "--body-file", "-"], `${TASTE_COMMENT} ${result.question}`);
       }
       taste.push(issue.number);
       waitsOnOwner.set(issue.number, NEEDS_TASTE);
