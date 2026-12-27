@@ -11,7 +11,7 @@ Recent commits:
 
 # Task
 
-Implement GitHub issue #{{ISSUE_NUMBER}}: {{ISSUE_TITLE}}
+{{TASK}}
 
 {{ISSUE_BODY}}
 

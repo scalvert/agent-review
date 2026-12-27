@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
@@ -23,6 +24,15 @@ import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
  * already open. The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
+ *
+ *   npm run sandcastle -- <pr-number> --pull-request [--feedback <file>]
+ *
+ * With `--pull-request`, the number is a Dependabot pull request, and the agent
+ * fixes the code on its branch so the update passes the checks. Its task comes
+ * from `dependabot.ts`, which names the packages and versions but none of
+ * Dependabot's body. The summary goes to `summary-pr-<number>.md`. An agent
+ * that finds nothing to change may signal completion with no commits. This
+ * script pushes to the existing pull request and never opens one.
  */
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -30,45 +40,115 @@ const flag = (name: string) => {
   return i === -1 ? undefined : argv[i + 1];
 };
 const issueNumber = Number(argv[0]);
-const baseBranch = flag("base") ?? "main";
+const pullRequestMode = argv.includes("--pull-request");
 const branchArg = flag("branch");
 const feedbackFile = flag("feedback");
 const previousAttemptFile = flag("previous-attempt");
 
-if (!Number.isInteger(issueNumber) || issueNumber < 1) {
+if (!Number.isInteger(issueNumber) || issueNumber < 1 || (pullRequestMode && (branchArg || flag("base") || previousAttemptFile))) {
   console.error(
-    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>]",
+    "Usage: npm run sandcastle -- <issue-number> [--branch <name>] [--base <branch>] [--feedback <file>] [--previous-attempt <file>]\n" +
+      "       npm run sandcastle -- <pr-number> --pull-request [--feedback <file>]",
   );
   process.exit(2);
 }
 
+const gh = (args: string[]) =>
+  execFileSync("gh", args, { encoding: "utf8" }).trim();
+const git = (args: string[]) =>
+  execFileSync("git", args, { encoding: "utf8" }).trim();
+
 const feedback = feedbackFile ? readFileSync(feedbackFile, "utf8") : "";
 const previousAttempt = previousAttemptFile ? readFileSync(previousAttemptFile, "utf8") : "";
+
+/** What the agent works on: the issue to implement, or the Dependabot pull request to fix. */
+interface Task {
+  /** Names the run's log and summary files. */
+  subject: string;
+  title: string;
+  /** The first line of the prompt's task. */
+  heading: string;
+  body: string;
+  branch: string;
+  baseBranch: string;
+  sandcastleRule: string;
+}
+
+function issueTask(): Task {
+  const issue = JSON.parse(
+    gh(["issue", "view", String(issueNumber), "--json", "title,body,labels"]),
+  ) as { title: string; body: string; labels: { name: string }[] };
+  // The factory's own code changes only for issues the owner labels `factory`,
+  // because those changes alter how every later issue is built and merged.
+  const factoryIssue = issue.labels.some((label) => label.name === "factory");
+  return {
+    subject: `issue-${issueNumber}`,
+    title: issue.title,
+    heading: `Implement GitHub issue #${issueNumber}: ${issue.title}`,
+    body: issue.body,
+    branch: branchArg ?? `issue-${issueNumber}`,
+    baseBranch: flag("base") ?? "main",
+    sandcastleRule: factoryIssue
+      ? "This issue is labeled `factory`, so you may change `.sandcastle/`. Keep the factory working at every commit: it builds and merges every later issue."
+      : "Do not edit `.sandcastle/`.",
+  };
+}
+
+function dependabotPullRequestTask(): Task {
+  const pr = JSON.parse(
+    gh(["pr", "view", String(issueNumber), "--json", "title,body,headRefName,baseRefName,state,author"]),
+  ) as { title: string; body: string; headRefName: string; baseRefName: string; state: string; author: { login: string } };
+  // The agent acts on the pull request's branch, and the repository is public,
+  // so only Dependabot's pull requests, whose task the factory writes itself, qualify.
+  if (pr.author.login !== DEPENDABOT_AUTHOR) {
+    console.error(`Pull request #${issueNumber} is by ${pr.author.login}, not Dependabot. Only Dependabot's pull requests run with --pull-request.`);
+    process.exit(1);
+  }
+  if (pr.state !== "OPEN") {
+    console.error(`Pull request #${issueNumber} is ${pr.state.toLowerCase()}, not open, so there is no branch to fix.`);
+    process.exit(1);
+  }
+  return {
+    subject: `pr-${issueNumber}`,
+    title: pr.title,
+    heading: `Fix Dependabot pull request #${issueNumber}: ${pr.title}`,
+    body: dependabotTask(issueNumber, parseUpdate(pr.title, pr.body)),
+    branch: pr.headRefName,
+    baseBranch: pr.baseRefName,
+    sandcastleRule: "Do not edit `.sandcastle/`.",
+  };
+}
+
+/**
+ * Points the local branch at its copy on GitHub. Sandcastle runs on the local
+ * branch when one exists, and Dependabot rebases its branches on GitHub, so a
+ * local branch from an earlier run would hold Dependabot's old commits. The
+ * factory pushes each run's work, so the local branch has nothing to lose.
+ */
+function syncWithOrigin(branch: string) {
+  git(["fetch", "--quiet", "origin", branch]);
+  const local = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], { encoding: "utf8" });
+  if (local.status === 0 && local.stdout.trim() === git(["rev-parse", `origin/${branch}`])) return;
+  const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", branch.replaceAll("/", "-"));
+  if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
+  git(["branch", "--force", branch, `origin/${branch}`]);
+}
+
+const task = pullRequestMode ? dependabotPullRequestTask() : issueTask();
+const { branch, baseBranch } = task;
 execFileSync("git", ["fetch", "--quiet", "origin", baseBranch], { stdio: "inherit" });
-
-const issue = JSON.parse(
-  execFileSync(
-    "gh",
-    ["issue", "view", String(issueNumber), "--json", "title,body,labels"],
-    { encoding: "utf8" },
-  ),
-) as { title: string; body: string; labels: { name: string }[] };
-
-// The factory's own code changes only for issues the owner labels `factory`,
-// because those changes alter how every later issue is built and merged.
-const factoryIssue = issue.labels.some((label) => label.name === "factory");
+if (pullRequestMode) syncWithOrigin(branch);
 
 // Prompt arguments are filled in before shell expressions run, so an issue body
 // holding a shell expression would run a command in the sandbox.
-if ([issue.body, issue.title, feedback, previousAttempt].some((text) => text.includes("!`"))) {
-  console.error(`Issue #${issueNumber} or its feedback contains a shell expression. Refusing to run.`);
+if ([task.body, task.title, feedback, previousAttempt].some((text) => text.includes("!`"))) {
+  console.error(`#${issueNumber} or its feedback contains a shell expression. Refusing to run.`);
   process.exit(1);
 }
 
-const branch = branchArg ?? `issue-${issueNumber}`;
 const messages: string[] = [];
 const result = await run({
-  name: `issue-${issueNumber}`,
+  name: task.subject,
   // The agent runs headless, so any command outside the allow list is refused
   // and cannot be approved. The deny list enforces the AGENTS.md "Never" rules.
   agent: claudeCode("opus", {
@@ -90,14 +170,11 @@ const result = await run({
   },
   promptFile: "./.sandcastle/prompt.md",
   promptArgs: {
-    ISSUE_NUMBER: issueNumber,
-    ISSUE_TITLE: issue.title,
-    ISSUE_BODY: issue.body,
+    TASK: task.heading,
+    ISSUE_BODY: task.body,
     REVIEW_FEEDBACK: feedback || "None. This is the first pass.",
     PREVIOUS_ATTEMPT: previousAttempt || "None. This is the first attempt.",
-    SANDCASTLE_RULE: factoryIssue
-      ? "This issue is labeled `factory`, so you may change `.sandcastle/`. Keep the factory working at every commit: it builds and merges every later issue."
-      : "Do not edit `.sandcastle/`.",
+    SANDCASTLE_RULE: task.sandcastleRule,
   },
   maxIterations: 3,
   hooks: {
@@ -108,7 +185,7 @@ const result = await run({
   // The path Sandcastle picks by default; set here only to read the agent's messages.
   logging: {
     type: "file",
-    path: `.sandcastle/logs/${branch}-issue-${issueNumber}.log`,
+    path: `.sandcastle/logs/${branch.replaceAll("/", "-")}-${task.subject}.log`,
     onAgentStreamEvent: (event) => {
       if (event.type === "text") messages.push(event.message);
     },
@@ -116,10 +193,12 @@ const result = await run({
 });
 
 mkdirSync(".sandcastle/logs", { recursive: true });
-writeFileSync(`.sandcastle/logs/summary-issue-${issueNumber}.md`, messages.at(-1) ?? "");
+writeFileSync(`.sandcastle/logs/summary-${task.subject}.md`, messages.at(-1) ?? "");
 
-// A run that ran out of iterations, or made no commits, is not ready for review.
-if (result.commits.length === 0 || result.completionSignal === undefined) {
+// A run that ran out of iterations, or made no commits, is not ready for
+// review. On a Dependabot branch the update itself is the change, so an agent
+// that checked a major update and found nothing to fix may commit nothing.
+if (result.completionSignal === undefined || (result.commits.length === 0 && !pullRequestMode)) {
   console.error(
     `No pull request opened: ${result.commits.length} commit(s), ` +
       `${result.completionSignal === undefined ? "no completion signal" : "completion signaled"}. ` +
@@ -127,11 +206,6 @@ if (result.commits.length === 0 || result.completionSignal === undefined) {
   );
   process.exit(1);
 }
-
-const gh = (args: string[]) =>
-  execFileSync("gh", args, { encoding: "utf8" }).trim();
-const git = (args: string[]) =>
-  execFileSync("git", args, { encoding: "utf8" }).trim();
 
 /**
  * Runs the repository's own checks on the agent's branch, in a fresh worktree
@@ -173,6 +247,11 @@ const open = JSON.parse(
   gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "url"]),
 ) as { url: string }[];
 
+if (pullRequestMode && !open[0]) {
+  console.error(`Nothing pushed: pull request #${issueNumber} closed during the run.`);
+  process.exit(1);
+}
+
 // No force: a branch that diverged from its remote fails here, with git's reason.
 execFileSync("git", ["push", "--set-upstream", "origin", result.branch], {
   stdio: "inherit",
@@ -190,7 +269,7 @@ if (open[0]) {
     "--head",
     result.branch,
     "--title",
-    issue.title,
+    task.title,
     "--body",
     [
       `Closes #${issueNumber}`,
