@@ -1,3 +1,5 @@
+import { fileList } from "./conflicts.ts";
+
 /**
  * What the factory does when an issue's run does not land: it retries once
  * from main with the first attempt's summary, then has an agent split the
@@ -20,6 +22,12 @@ export type AttemptResult =
    * as the implementer's last message and the review findings that stopped it.
    */
   | { outcome: "failed"; reason: string; summary: string }
+  /**
+   * Its pull request conflicts with main in these files, and the implementer
+   * could not resolve the conflict. A fresh attempt from main may still get
+   * there, but a split would not.
+   */
+  | { outcome: "conflicted"; reason: string; summary: string; files: string[] }
   /** Something only a person can fix, such as the reviewer not running, so retrying would fail the same way. */
   | { outcome: "stopped"; reason: string };
 
@@ -84,7 +92,10 @@ export function attemptSummary(attempt: number, failure: { reason: string; summa
  * fresh start often gets past what tangled the first one, and the retry is
  * not labeled when it lands. When the retry fails too, the issue is likely too
  * large for one pull request, so it is split. An issue that came from a split
- * is not split again, so the pieces cannot multiply without a person.
+ * is not split again, so the pieces cannot multiply without a person. Nor is
+ * one whose pull request conflicted with main beyond the implementer's
+ * repair, because smaller pieces would meet the same change on main; a person
+ * gets it, with the conflicting files named.
  * @param issue The issue's number and body.
  * @param steps Runs the attempts, discards branches, splits and labels.
  * @returns How the issue was left.
@@ -92,6 +103,7 @@ export function attemptSummary(attempt: number, failure: { reason: string; summa
 export async function buildWithRecovery(issue: { number: number; body: string }, steps: RecoverySteps): Promise<BuildOutcome> {
   const summaries: string[] = [];
   let reason = "";
+  const conflictingFiles = new Set<string>();
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1) steps.discard();
     const result = await steps.attempt(summaries.at(-1));
@@ -100,11 +112,18 @@ export async function buildWithRecovery(issue: { number: number; body: string },
       steps.needsHuman(result.reason);
       return { outcome: "needs-human" };
     }
+    if (result.outcome === "conflicted") for (const file of result.files) conflictingFiles.add(file);
     summaries.push(attemptSummary(attempt, result));
     reason = result.reason;
   }
 
   // The second attempt's branch stays for the person who takes the issue over.
+  if (conflictingFiles.size > 0) {
+    steps.needsHuman(
+      `its pull request conflicted with main in ${fileList([...conflictingFiles])}, and the implementer could not resolve the conflict, so the factory does not split it. The retry from main did not land either; it stopped because ${reason}`,
+    );
+    return { outcome: "needs-human" };
+  }
   const original = splitFrom(issue.body);
   if (original !== undefined) {
     steps.needsHuman(

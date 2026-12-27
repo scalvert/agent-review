@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventWaiter, waitForChecks, type RollupEntry } from "./checks.ts";
+import { conflictTask, landOnMain, rebaseOnto, type BranchUpdate } from "./conflicts.ts";
 import {
   addedRuntimeDependencies,
   DEPENDABOT_AUTHOR,
@@ -34,6 +35,15 @@ import { keepAwake } from "./service.ts";
  * feedback and the review starts over, up to two times. A check that fails and
  * then passes on the rerun is a flake: the factory files an issue labeled
  * `flake` for it and does not hold the pull request back. Then squash-merge.
+ *
+ * Main may move while a pull request is in review, so before the merge, and
+ * after a merge that fails, the factory rebases the branch onto main
+ * (`conflicts.ts`). A clean rebase is pushed with `--force-with-lease` and
+ * merges once CI passes again. When the rebase conflicts, the implementer
+ * replays the pull request onto main in the sandbox (`main.ts --rebase`), and
+ * the result goes through review and CI before the merge. A conflict the
+ * implementer cannot resolve gets the retry from main below, and then the
+ * `needs-human` label instead of a split.
  *
  * When the work does not land, the factory closes the pull request, deletes
  * the branch and tries once more from main, with the first attempt's summary
@@ -296,7 +306,33 @@ function writeCiFeedback(pr: PullRequest): string {
   return file;
 }
 
-type Failed = (reason: string, details?: { heading: string; file: string }) => AttemptResult;
+/**
+ * Rebases the pull request's branch onto main, as GitHub has them, and pushes
+ * it when the rebase applies cleanly. The lease names the head the factory
+ * reviewed, so a push someone made since is not overwritten.
+ */
+function updateBranch(pr: PullRequest): BranchUpdate {
+  git(["fetch", "--quiet", "origin", "main", pr.headRefName]);
+  const update = rebaseOnto(".", pr.headRefOid, "origin/main");
+  if (update.outcome !== "rebased") return update;
+  git(["push", "--quiet", `--force-with-lease=${pr.headRefName}:${pr.headRefOid}`, "origin", `${update.head}:refs/heads/${pr.headRefName}`]);
+  // Keep the local branch in step, because the implementer's next fix runs on it and pushes without force.
+  const worktree = join(git(["rev-parse", "--show-toplevel"]), ".sandcastle", "worktrees", pr.headRefName);
+  if (existsSync(worktree)) git(["worktree", "remove", "--force", worktree]);
+  git(["branch", "--force", pr.headRefName, update.head]);
+  console.log(`Rebased #${pr.number} onto main and pushed it; CI checks it again before the merge.`);
+  return update;
+}
+
+/** Writes the conflict task for the implementer, from `conflicts.ts`, and returns its file. */
+function writeConflictTask(pr: PullRequest, files: string[]): string {
+  const file = `.sandcastle/reviews/conflict-pr-${pr.number}.md`;
+  mkdirSync(".sandcastle/reviews", { recursive: true });
+  writeFileSync(file, conflictTask(pr.number, pr.headRefOid, files));
+  return file;
+}
+
+type Failed = (reason: string, details?: { heading: string; file: string }) => Extract<AttemptResult, { outcome: "failed" }>;
 
 /**
  * Builds an attempt's `failed` result from the implementer's last message,
@@ -413,8 +449,38 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", "--feedback", feedbackFile]);
   const landing = await reviewAndCheck(branch, pr, fix, failed);
   if (landing.outcome !== "ready") return landing;
-  const result = merge(landing.pr);
-  if (result.outcome === "merged") console.log(`Merged #${landing.pr.number} for #${issue.number}.`);
+  let ready = landing.pr;
+  const reviewed = async () => {
+    const result = await reviewAndCheck(branch, ready, fix, failed);
+    if (result.outcome !== "ready") return result;
+    ready = result.pr;
+    return { outcome: "ready" as const };
+  };
+  const result = await landOnMain(ready.number, {
+    update: () => {
+      const update = updateBranch(ready);
+      if (update.outcome === "rebased") ready = { ...ready, headRefOid: update.head };
+      return update;
+    },
+    checks: () => checksPass(ready),
+    fixChecks: async () => {
+      const ciFeedback = { heading: "The CI failure:", file: writeCiFeedback(ready) };
+      console.log(`CI failed on #${ready.number} after its rebase onto main; giving the implementer the failed jobs' logs.`);
+      if (fix(ciFeedback.file) !== 0) return failed(`the fix for the CI failure on #${ready.number} after its rebase onto main did not land.`, ciFeedback);
+      return reviewed();
+    },
+    resolve: async (files) => {
+      const conflict = { heading: "The conflict:", file: writeConflictTask(ready, files) };
+      console.log(`#${ready.number} conflicts with main in ${files.join(", ")}; the implementer replays it onto main.`);
+      if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", "--rebase", "--feedback", conflict.file]) === 0) {
+        return { resolved: true };
+      }
+      return { resolved: false, summary: failed("", conflict).summary };
+    },
+    review: reviewed,
+    merge: () => merge(ready),
+  });
+  if (result.outcome === "merged") console.log(`Merged #${ready.number} for #${issue.number}.`);
   return result;
 }
 
