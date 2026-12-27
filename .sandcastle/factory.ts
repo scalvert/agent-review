@@ -18,7 +18,7 @@ import { keepAwake } from "./service.ts";
  * instead: `supervise.ts` runs one pass a minute from the factory's own clone.
  *
  * For each issue: implement it (`main.ts`, which checks the branch and opens
- * the pull request), review it with a second agent (`review.ts`), let the
+ * the pull request), review it with Codex, and with Claude as well when it changes a schema, the CLI's output or the factory (`review.ts`), let the
  * implementer fix what the review found, up to three reviews, and wait for CI.
  * When CI fails after a rerun, the implementer gets the failing jobs' logs as
  * feedback and the review starts over, up to two times. A check that fails and
@@ -320,7 +320,7 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
       const verdict = tsx(".sandcastle/review.ts", [String(pr.number)]);
       if (verdict === 0) break;
       if (verdict !== 3) {
-        return stopped(`the review of #${pr.number} could not run. See \`.sandcastle/logs/review-pr-${pr.number}.log\`.`);
+        return stopped(`the review of #${pr.number} could not run. See its output above and \`.sandcastle/logs/review-pr-${pr.number}-*.log\`.`);
       }
       if (review === MAX_REVIEWS) {
         return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);

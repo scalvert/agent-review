@@ -1,22 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { run, claudeCode } from "@ai-hero/sandcastle";
+import { run } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { reviewPullRequest } from "./reviewers.ts";
 
 /**
- * Reviews one pull request with a second agent that can read and run checks
- * but cannot edit, commit or push.
+ * Reviews one pull request with agents that can read and run checks but
+ * cannot edit, commit or push.
  *
  *   npm run review-pr -- <pr-number>
  *
- * Posts the review as a comment on the pull request. Exits 0 when the reviewer
- * approves, and 3 when it asks for changes, after writing its findings to
- * `.sandcastle/reviews/pr-<number>.md` for the implementer's next pass. Exits 1
- * when the review could not run or gave no verdict.
+ * Codex reviews every pull request, and Claude reviews it too when it changes
+ * a stored schema, the CLI's output or the factory (`reviewers.ts`). Each
+ * reviewer posts its verdict as a comment on the pull request. Exits 0 when
+ * every reviewer approves, and 3 when one asks for changes, after writing the
+ * findings to `.sandcastle/reviews/pr-<number>.md` for the implementer's next
+ * pass. Exits 1 when a review could not run or gave no verdict.
  */
-const APPROVE = "<verdict>APPROVE</verdict>";
-const CHANGES = "<verdict>CHANGES</verdict>";
-
 const prNumber = Number(process.argv[2]);
 if (!Number.isInteger(prNumber) || prNumber < 1) {
   console.error("Usage: npm run review-pr -- <pr-number>");
@@ -69,92 +69,32 @@ execFileSync("git", ["fetch", "--quiet", "origin", pr.baseRefName, pr.headRefNam
   stdio: "inherit",
 });
 
-const messages: string[] = [];
-const result = await run({
-  name: `review-pr-${prNumber}`,
-  // Read-only by permissions: in the default mode a headless agent is refused
-  // anything not allowed here, and edits are never allowed.
-  agent: claudeCode("opus", {
-    permissionMode: "default",
-    config: {
-      permissions: {
-        allow: [
-          "Bash(git diff:*)",
-          "Bash(git log:*)",
-          "Bash(git show:*)",
-          "Bash(git status:*)",
-          "Bash(npm test:*)",
-          "Bash(npm run:*)",
-          "Bash(npx tsc:*)",
-          "Bash(node:*)",
-        ],
-        deny: [
-          "Edit",
-          "Write",
-          "NotebookEdit",
-          "Bash(git commit:*)",
-          "Bash(git push:*)",
-          "Bash(gh:*)",
-          "Bash(npm publish:*)",
-        ],
+const changedFiles = execFileSync(
+  "git",
+  ["diff", "--name-only", `origin/${pr.baseRefName}...origin/${pr.headRefName}`],
+  { encoding: "utf8" },
+)
+  .split("\n")
+  .filter(Boolean);
+
+process.exit(
+  await reviewPullRequest(
+    {
+      prNumber,
+      title: pr.title,
+      headRefName: pr.headRefName,
+      baseRefName: pr.baseRefName,
+      issueText,
+      changedFiles,
+    },
+    {
+      run: (options) => run({ ...options, sandbox: seatbelt() }),
+      comment: (body) => gh(["pr", "comment", String(prNumber), "--body-file", "-"], body),
+      writeFindings: (findings) => {
+        mkdirSync(".sandcastle/reviews", { recursive: true });
+        writeFileSync(`.sandcastle/reviews/pr-${prNumber}.md`, findings);
       },
+      log: (line) => console.log(line),
     },
-  }),
-  sandbox: seatbelt(),
-  branchStrategy: { type: "branch", branch: pr.headRefName },
-  promptFile: "./.sandcastle/review.md",
-  promptArgs: {
-    PR_NUMBER: prNumber,
-    PR_TITLE: pr.title,
-    BASE_BRANCH: pr.baseRefName,
-    ISSUE_TEXT: issueText,
-  },
-  completionSignal: [APPROVE, CHANGES],
-  maxIterations: 1,
-  hooks: {
-    sandbox: {
-      onSandboxReady: [{ command: "npm install", timeoutMs: 300_000 }],
-    },
-  },
-  logging: {
-    type: "file",
-    path: `.sandcastle/logs/review-pr-${prNumber}.log`,
-    onAgentStreamEvent: (event) => {
-      if (event.type === "text") messages.push(event.message);
-    },
-  },
-});
-
-if (result.commits.length > 0) {
-  console.error(`The reviewer committed to ${pr.headRefName}, which it must never do.`);
-  process.exit(1);
-}
-if (result.completionSignal === undefined) {
-  console.error(`The reviewer gave no verdict. Run log: ${result.logFilePath}`);
-  process.exit(1);
-}
-
-const approved = result.completionSignal === APPROVE;
-const final = [...messages].reverse().find((m) => m.includes("<verdict>")) ?? "";
-const findings = final.replace(APPROVE, "").replace(CHANGES, "").trim();
-
-gh(
-  ["pr", "comment", String(prNumber), "--body-file", "-"],
-  [
-    approved ? "**Agent review: approved.**" : "**Agent review: changes requested.**",
-    findings,
-    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-  ]
-    .filter(Boolean)
-    .join("\n\n"),
+  ),
 );
-
-if (approved) {
-  console.log(`Pull request #${prNumber}: approved by the reviewer.`);
-  process.exit(0);
-}
-
-mkdirSync(".sandcastle/reviews", { recursive: true });
-writeFileSync(`.sandcastle/reviews/pr-${prNumber}.md`, findings);
-console.log(`Pull request #${prNumber}: the reviewer asked for changes.`);
-process.exit(3);
