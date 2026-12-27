@@ -4,6 +4,14 @@
   "description": "A policy-driven code review harness that people and AI agents run through the same commands.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/scalvert/ptal.git"
+  },
+  "homepage": "https://github.com/scalvert/ptal#readme",
+  "bugs": {
+    "url": "https://github.com/scalvert/ptal/issues"
+  },
   "engines": {
     "node": ">=22"
   },
