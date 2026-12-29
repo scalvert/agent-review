@@ -27,7 +27,7 @@ try {
     runner: commandRunner,
     origin: origin.stdout.trim(),
   };
-  const done = action === "install" ? installService({ ...machine, searchPath: process.env.PATH ?? "" }) : uninstallService(machine);
+  const done = action === "install" ? installService({ ...machine, searchPath: process.env.PATH ?? "", ghConfigDir: process.env.GH_CONFIG_DIR || undefined }) : uninstallService(machine);
   for (const line of done) console.log(line);
 } catch (error) {
   console.error((error as Error).message);

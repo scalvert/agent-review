@@ -124,9 +124,12 @@ const escapeXml = (text: string) =>
  * `KeepAlive`, again whenever it exits, with both output streams in one log.
  * @param paths The service's paths.
  * @param searchPath The `PATH` the service runs with. launchd's default finds neither npm nor gh.
+ * @param ghConfigDir The `GH_CONFIG_DIR` the service runs with, when the installer had one.
+ *   launchd starts the service without the shell that sets it, and gh would then
+ *   read `~/.config/gh`, which may hold another account or none.
  * @returns The plist's XML.
  */
-export function launchAgentPlist(paths: ServicePaths, searchPath: string): string {
+export function launchAgentPlist(paths: ServicePaths, searchPath: string, ghConfigDir?: string): string {
   const string = (value: string) => `<string>${escapeXml(value)}</string>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -147,7 +150,7 @@ export function launchAgentPlist(paths: ServicePaths, searchPath: string): strin
   <key>EnvironmentVariables</key>
   <dict>
     <key>PATH</key>
-    ${string(searchPath)}
+    ${string(searchPath)}${ghConfigDir ? `\n    <key>GH_CONFIG_DIR</key>\n    ${string(ghConfigDir)}` : ""}
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -201,6 +204,8 @@ export interface InstallOptions {
 export interface InstallServiceOptions extends InstallOptions {
   /** The installer's `PATH`. */
   searchPath: string;
+  /** The installer's `GH_CONFIG_DIR`, which picks the GitHub account gh uses. */
+  ghConfigDir?: string;
 }
 
 function requireMacOs(platform: string) {
@@ -239,7 +244,7 @@ export function installService(options: InstallServiceOptions): string[] {
 
   mkdirSync(path.dirname(paths.log), { recursive: true });
   mkdirSync(path.dirname(paths.plist), { recursive: true });
-  writeFileSync(paths.plist, launchAgentPlist(paths, servicePath(options.searchPath)));
+  writeFileSync(paths.plist, launchAgentPlist(paths, servicePath(options.searchPath), options.ghConfigDir));
   done.push(`Wrote ${paths.plist}.`);
 
   if (isLoaded(options, paths)) {

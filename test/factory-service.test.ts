@@ -99,6 +99,35 @@ test('the service names come from the repository the origin points at', () => {
   assert.notEqual(servicePaths('/Users/someone', 'castlewatch').root, paths.root);
 });
 
+test("the plist passes on the installer's GH_CONFIG_DIR, and only when it had one", () => {
+  const paths = servicePaths('/Users/someone', REPOSITORY);
+  assert.match(
+    launchAgentPlist(paths, '/usr/bin', '/Users/someone/.config/gh-owner'),
+    /<key>GH_CONFIG_DIR<\/key>\s*<string>\/Users\/someone\/.config\/gh-owner<\/string>\s*<\/dict>/
+  );
+  assert.doesNotMatch(launchAgentPlist(paths, '/usr/bin'), /GH_CONFIG_DIR/);
+});
+
+test('install writes the GH_CONFIG_DIR it was given into the plist', () => {
+  const directory = home();
+  const fake = recorder((line) =>
+    line.startsWith('launchctl print') ? failed('not found') : ok()
+  );
+  installService({
+    home: directory,
+    uid: 501,
+    platform: 'darwin',
+    runner: fake.runner,
+    origin: ORIGIN,
+    searchPath: '/usr/bin',
+    ghConfigDir: '/config/gh-owner',
+  });
+  assert.match(
+    readFileSync(servicePaths(directory, REPOSITORY).plist, 'utf8'),
+    /<key>GH_CONFIG_DIR<\/key>\s*<string>\/config\/gh-owner<\/string>/
+  );
+});
+
 test('the plist escapes paths that hold XML characters', () => {
   const plist = launchAgentPlist(servicePaths('/Users/a&b', REPOSITORY), '/usr/bin');
   assert.match(plist, /\/Users\/a&amp;b\//);
