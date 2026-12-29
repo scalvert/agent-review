@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import type { AgentProvider } from '@ai-hero/sandcastle';
 import {
   CODEX_BYPASS_FLAG,
-  REVIEW_AGENTS,
+  codexModel,
+  reviewAgents,
   defineAgent,
   makeCodexReadOnly,
   readOnlyClaudeCode,
@@ -12,6 +16,19 @@ import { MODEL, defaultFamily } from '../src/core/workflow/kinds.ts';
 
 // No test here runs an agent or calls a model: they build print commands and
 // read the agents' definitions.
+// Codex's model comes from its config, so these read a temporary one.
+const codexHome = (config?: string) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'codex-home-'));
+  if (config !== undefined) writeFileSync(path.join(directory, 'config.toml'), config);
+  return directory;
+};
+beforeAll(() => {
+  vi.stubEnv('CODEX_HOME', codexHome('model = "gpt-test"\n'));
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
+
 const PROMPT = { prompt: 'Say hi.' } as Parameters<AgentProvider['buildPrintCommand']>[0];
 
 const fakeProvider = (command: string): AgentProvider => ({
@@ -24,21 +41,21 @@ const fakeProvider = (command: string): AgentProvider => ({
 
 describe('review agents', () => {
   it('are Claude Code and Codex', () => {
-    expect(REVIEW_AGENTS.map((agent) => agent.name)).toEqual(['claude-code', 'codex']);
+    expect(reviewAgents().map((agent) => agent.name)).toEqual(['claude-code', 'codex']);
   });
 
   it('carry model IDs the harness accepts', () => {
-    for (const agent of REVIEW_AGENTS) expect(agent.model).toMatch(MODEL);
+    for (const agent of reviewAgents()) expect(agent.model).toMatch(MODEL);
   });
 
   it('derive each family from the provider segment of the model ID', () => {
-    const families = Object.fromEntries(REVIEW_AGENTS.map((agent) => [agent.name, agent.family]));
+    const families = Object.fromEntries(reviewAgents().map((agent) => [agent.name, agent.family]));
     expect(families).toEqual({ 'claude-code': 'anthropic', codex: 'openai' });
-    for (const agent of REVIEW_AGENTS) expect(agent.family).toBe(defaultFamily(agent.model));
+    for (const agent of reviewAgents()) expect(agent.family).toBe(defaultFamily(agent.model));
   });
 
   it('come from two different families', () => {
-    expect(new Set(REVIEW_AGENTS.map((agent) => agent.family)).size).toBe(2);
+    expect(new Set(reviewAgents().map((agent) => agent.family)).size).toBe(2);
   });
 
   it('derive a gateway model family from its second segment', () => {
@@ -60,6 +77,40 @@ describe('Claude Code', () => {
     for (const rule of ['Edit', 'Write', 'Bash(git push:*)', 'Bash(gh:*)', 'Bash(npm publish:*)']) {
       expect(command).toContain(rule);
     }
+  });
+});
+
+describe("Codex's model", () => {
+  it("is the top-level model in Codex's config", () => {
+    const config =
+      'model = "gpt-6.2-astra"\nmodel_reasoning_effort = "high"\n\n[profiles.fast]\nmodel = "other"\n';
+    expect(codexModel({ CODEX_HOME: codexHome(config) })).toBe('gpt-6.2-astra');
+  });
+
+  it('ignores a model set only inside a table', () => {
+    expect(() =>
+      codexModel({ CODEX_HOME: codexHome('[profiles.fast]\nmodel = "other"\n') })
+    ).toThrow(/it sets none\. Add `model = "<name>"`/);
+  });
+
+  it('is read from ~/.codex without CODEX_HOME', () => {
+    const home = mkdtempSync(path.join(tmpdir(), 'home-'));
+    mkdirSync(path.join(home, '.codex'));
+    writeFileSync(path.join(home, '.codex', 'config.toml'), 'model = "gpt-home"\n');
+    expect(codexModel({}, home)).toBe('gpt-home');
+  });
+
+  it('fails with the file to fix when there is no config', () => {
+    const directory = codexHome();
+    expect(() => codexModel({ CODEX_HOME: directory })).toThrow(
+      `${path.join(directory, 'config.toml')}, and that file does not exist`
+    );
+  });
+
+  it('is the model the review records and passes to Codex', () => {
+    const codex = reviewAgents().find((agent) => agent.name === 'codex');
+    expect(codex?.model).toBe('openai/gpt-test');
+    expect(codex?.provider().buildPrintCommand(PROMPT).command).toContain("-m 'gpt-test'");
   });
 });
 
