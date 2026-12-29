@@ -30,7 +30,7 @@ The alternative, one service per repository, is what exists now. It is simpler b
 
 ### A repository's clone is hidden beside its checkout
 
-Proposed, for the owner to confirm: a served repository's clone goes in `.factory/<repo>` in the checkout's parent directory, for example `~/workspace/personal/.factory/ptal`. The directory sits in the same tree, so the owner's identity and mise settings apply, and the names belong to the factory, not to the repository. The version files the supervisor keeps (`good`, `bad`, `trial`) are about the factory's own code, so they live with the factory's runtime clone, not with the served repositories.
+A served repository's clone goes in `.factory/<repo>` in the checkout's parent directory, for example `~/workspace/personal/.factory/ptal`. The directory sits in the same tree, so the owner's identity and mise settings apply, and the names belong to the factory, not to the repository. The version files the supervisor keeps (`good`, `bad`, `trial`) are about the factory's own code, so they live with the factory's runtime clone, not with the served repositories.
 
 ### A repository declares only what differs from the defaults
 
@@ -66,6 +66,5 @@ The history moves with `git filter-repo` on a copy of ptal, keeping only `.sandc
 
 ## Open Questions
 
-- Is `.factory/<repo>` beside the checkout the right place and name for the served clones?
 - Should castlewatch's event logging come with the factory by default, so `castlewatch` shows every run exactly?
 - Does the factory serve itself from the first day, or only after it has run ptal's issues for a while?
