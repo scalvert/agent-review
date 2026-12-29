@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
+import path from "node:path";
 import { commandRunner, repoName, servicePaths, supervisePass } from "./service.ts";
 
 /**
@@ -17,7 +18,8 @@ if (origin.status !== 0) {
   process.exit(1);
 }
 const repository = repoName(origin.stdout);
-const paths = servicePaths(homedir(), repository);
+// The service starts in its clone, and the clone's parent holds the version files.
+const paths = servicePaths(homedir(), repository, path.dirname(realpathSync(process.cwd())));
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
@@ -33,8 +35,8 @@ const alert = (message: string) => {
   ]);
 };
 
-if (!existsSync(paths.clone) || realpathSync(process.cwd()) !== realpathSync(paths.clone)) {
-  console.error(`The factory service runs from its own clone, ${paths.clone}, and this is ${process.cwd()}. Install it with \`npm run factory:install\`.`);
+if (path.basename(paths.clone) !== path.basename(process.cwd()) || !existsSync(paths.plist)) {
+  console.error(`The factory service runs from the clone that \`npm run factory:install\` makes, and ${process.cwd()} is not one. Install it with \`npm run factory:install\`.`);
   process.exit(1);
 }
 

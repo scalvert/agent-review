@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -34,6 +34,8 @@ export interface RunOptions {
   cwd?: string;
   /** Passes the command's output through to this process's output instead of capturing it. */
   inherit?: boolean;
+  /** The command's whole environment, in place of this process's. */
+  env?: Record<string, string>;
 }
 
 /** Runs a command to completion. The real one wraps `spawnSync`; tests pass a fake. */
@@ -50,6 +52,7 @@ export const commandRunner: Runner = (command, commandArguments, options = {}) =
   const result = spawnSync(command, commandArguments, {
     encoding: "utf8",
     ...(options.cwd ? { cwd: options.cwd } : {}),
+    ...(options.env ? { env: options.env } : {}),
     stdio: options.inherit ? "inherit" : "pipe",
   });
   return {
@@ -79,7 +82,7 @@ export function repoName(origin: string): string {
 export interface ServicePaths {
   /** The LaunchAgent's label, also the plist's file name without `.plist`. */
   label: string;
-  /** The directory that holds the clone and the version files. */
+  /** The directory that holds the clone and the version files, chosen at install. */
   root: string;
   /** The factory's own clone of the repository. */
   clone: string;
@@ -96,13 +99,27 @@ export interface ServicePaths {
 }
 
 /**
- * The service's paths under a home directory for one repository's factory.
- * @param home The user's home directory.
+ * Where the service keeps its clone unless the owner picks another place: next
+ * to the checkout it was installed from. The clone then sits in the same
+ * directory tree as that checkout, so whatever the owner's machine sets by
+ * directory there, such as a git identity or a mise environment, applies to
+ * the factory too.
+ * @param checkout The top of the main checkout the installer ran from.
  * @param repository The repository's name, from `repoName`.
+ * @returns The directory for the clone and the version files.
+ */
+export function defaultServiceRoot(checkout: string, repository: string): string {
+  return path.join(path.dirname(checkout), `${repository}-factory`);
+}
+
+/**
+ * The service's paths for one repository's factory.
+ * @param home The user's home directory, for the log and the plist.
+ * @param repository The repository's name, from `repoName`.
+ * @param root The directory for the clone and the version files.
  * @returns The paths.
  */
-export function servicePaths(home: string, repository: string): ServicePaths {
-  const root = path.join(home, ".local", "share", "sandcastle-factory", repository);
+export function servicePaths(home: string, repository: string, root: string): ServicePaths {
   const label = `dev.sandcastle.factory.${repository}`;
   return {
     label,
@@ -124,10 +141,12 @@ const escapeXml = (text: string) =>
  * `KeepAlive`, again whenever it exits, with both output streams in one log.
  * @param paths The service's paths.
  * @param searchPath The `PATH` the service runs with. launchd's default finds neither npm nor gh.
+ * @param mise The mise binary to start the service through, when the repository uses mise.
  * @returns The plist's XML.
  */
-export function launchAgentPlist(paths: ServicePaths, searchPath: string): string {
+export function launchAgentPlist(paths: ServicePaths, searchPath: string, mise?: string): string {
   const string = (value: string) => `<string>${escapeXml(value)}</string>`;
+  const program = [...launchPrefix(paths, mise), "npm", "run", "--silent", "factory:service"];
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -136,11 +155,7 @@ export function launchAgentPlist(paths: ServicePaths, searchPath: string): strin
   ${string(paths.label)}
   <key>ProgramArguments</key>
   <array>
-    ${string("/usr/bin/env")}
-    ${string("npm")}
-    ${string("run")}
-    ${string("--silent")}
-    ${string("factory:service")}
+${program.map((argument) => `    ${string(argument)}`).join("\n")}
   </array>
   <key>WorkingDirectory</key>
   ${string(paths.clone)}
@@ -160,6 +175,34 @@ export function launchAgentPlist(paths: ServicePaths, searchPath: string): strin
 </dict>
 </plist>
 `;
+}
+
+/**
+ * The start of every command the service runs from its clone. When the
+ * repository declares its tools in a `mise.toml`, the service runs through
+ * `mise exec` in the clone, so it gets the repository's tools and whatever
+ * environment mise files in the clone's parent directories set, as a shell
+ * there would.
+ * @param paths The service's paths.
+ * @param mise The mise binary, or undefined when the repository does not use mise.
+ * @returns The program and arguments that come before the command.
+ */
+export function launchPrefix(paths: ServicePaths, mise: string | undefined): string[] {
+  return mise ? [mise, "exec", "-C", paths.clone, "--"] : ["/usr/bin/env"];
+}
+
+/**
+ * Finds a program on a `PATH`.
+ * @param name The program's name.
+ * @param searchPath The `PATH` to search.
+ * @returns The program's absolute path, or undefined when no directory has it.
+ */
+export function findOnPath(name: string, searchPath: string): string | undefined {
+  return searchPath
+    .split(":")
+    .filter(Boolean)
+    .map((directory) => path.join(directory, name))
+    .find((candidate) => existsSync(candidate));
 }
 
 /**
@@ -195,12 +238,18 @@ export interface InstallOptions {
   runner: Runner;
   /** The repository's URL. The factory's checkout is cloned from it, and every service name comes from it. */
   origin: string;
+  /** The directory for the clone and the version files, usually {@link defaultServiceRoot}. */
+  root: string;
 }
 
 /** The fields install needs beyond {@link InstallOptions}. */
 export interface InstallServiceOptions extends InstallOptions {
   /** The installer's `PATH`. */
   searchPath: string;
+  /** The top of the checkout the installer ran from, which holds the `.sandcastle/.env` to copy. */
+  checkout: string;
+  /** The installer's user name, which launchd also gives the service. */
+  user: string;
 }
 
 function requireMacOs(platform: string) {
@@ -213,15 +262,37 @@ const isLoaded = (options: InstallOptions, paths: ServicePaths) =>
   options.runner("launchctl", ["print", `gui/${options.uid}/${paths.label}`]).status === 0;
 
 /**
- * Makes the factory's clone if it is missing, installs its dependencies,
- * writes the LaunchAgent and loads it, replacing a loaded copy.
+ * Runs the checks that show whether the service can do its work, with the
+ * environment launchd gives it and through the same launcher: which identity
+ * git commits as, which account gh uses, and whether that account reaches the
+ * repository. Each one that fails stops the install with what it printed.
+ * @returns One line naming the identities the service will use.
+ */
+function checkService(options: InstallServiceOptions, paths: ServicePaths, run: (command: string[], action: string) => string): string {
+  try {
+    const email = run(["git", "config", "user.email"], "Reading the git identity the factory commits as");
+    const login = run(["gh", "api", "user", "--jq", ".login"], "Reading the GitHub account gh uses");
+    run(["gh", "repo", "view", options.origin, "--json", "name"], `Opening ${options.origin} as ${login} with gh`);
+    return `The factory in ${paths.clone} commits as ${email} and uses GitHub as ${login}.`;
+  } catch (error) {
+    throw new Error(
+      `${(error as Error).message}\nThe service runs in ${paths.clone} with only HOME, USER, LOGNAME and PATH set, as launchd starts it. Set up that directory so git and gh work there without a shell, or install somewhere that is set up with \`npm run factory:install -- --dir <directory>\`. The service was not loaded.`,
+    );
+  }
+}
+
+/**
+ * Makes the factory's clone if it is missing, copies the checkout's
+ * `.sandcastle/.env` into it, installs its dependencies, checks that git and
+ * gh work the way the service will run them, then writes the LaunchAgent and
+ * loads it, replacing a loaded copy.
  * @param options The machine and the repository to install from.
  * @returns What the installer did, one line per step.
  */
 export function installService(options: InstallServiceOptions): string[] {
   requireMacOs(options.platform);
   const { runner } = options;
-  const paths = servicePaths(options.home, repoName(options.origin));
+  const paths = servicePaths(options.home, repoName(options.origin), options.root);
   const done: string[] = [];
 
   if (existsSync(paths.clone)) {
@@ -235,11 +306,38 @@ export function installService(options: InstallServiceOptions): string[] {
     must(runner("git", ["clone", "--quiet", options.origin, paths.clone]), `Cloning ${options.origin}`);
     done.push(`Cloned ${options.origin} to ${paths.clone}.`);
   }
-  must(runner("npm", ["ci", "--silent"], { cwd: paths.clone }), `Installing dependencies in ${paths.clone}`);
+
+  const environmentFile = path.join(".sandcastle", ".env");
+  if (existsSync(path.join(paths.clone, environmentFile))) {
+    done.push(`Kept the clone's ${environmentFile}.`);
+  } else if (existsSync(path.join(options.checkout, environmentFile))) {
+    copyFileSync(path.join(options.checkout, environmentFile), path.join(paths.clone, environmentFile));
+    chmodSync(path.join(paths.clone, environmentFile), 0o600);
+    done.push(`Copied ${environmentFile} from ${options.checkout}.`);
+  } else {
+    throw new Error(`The factory's agents log in with ${environmentFile}, and neither ${paths.clone} nor ${options.checkout} has one. Create it in either, then run \`npm run factory:install\` again.`);
+  }
+
+  const searchPath = servicePath(options.searchPath);
+  let mise: string | undefined;
+  if (existsSync(path.join(paths.clone, "mise.toml"))) {
+    mise = findOnPath("mise", searchPath);
+    if (!mise) {
+      throw new Error(`The repository declares its tools in mise.toml, so the service runs through mise, and mise is not on the PATH. Install mise, then run \`npm run factory:install\` again.`);
+    }
+  }
+  // launchd gives the service only these, so the checks run with nothing else.
+  const environment = { HOME: options.home, USER: options.user, LOGNAME: options.user, PATH: searchPath };
+  const prefix = launchPrefix(paths, mise);
+  const run = (command: string[], action: string) =>
+    must(runner(prefix[0] ?? "", [...prefix.slice(1), ...command], { cwd: paths.clone, env: environment }), action);
+
+  run(["npm", "ci", "--silent"], `Installing dependencies in ${paths.clone}`);
+  done.push(checkService(options, paths, run));
 
   mkdirSync(path.dirname(paths.log), { recursive: true });
   mkdirSync(path.dirname(paths.plist), { recursive: true });
-  writeFileSync(paths.plist, launchAgentPlist(paths, servicePath(options.searchPath)));
+  writeFileSync(paths.plist, launchAgentPlist(paths, searchPath, mise));
   done.push(`Wrote ${paths.plist}.`);
 
   if (isLoaded(options, paths)) {
@@ -258,7 +356,7 @@ export function installService(options: InstallServiceOptions): string[] {
  */
 export function uninstallService(options: InstallOptions): string[] {
   requireMacOs(options.platform);
-  const paths = servicePaths(options.home, repoName(options.origin));
+  const paths = servicePaths(options.home, repoName(options.origin), options.root);
   const loaded = isLoaded(options, paths);
   if (!loaded && !existsSync(paths.plist)) {
     throw new Error(`The factory service is not installed: launchd has no ${paths.label} and ${paths.plist} does not exist.`);
