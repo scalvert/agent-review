@@ -1,6 +1,6 @@
 // Content digests over a canonical JSON form, so the same value always has
 // the same digest regardless of key order.
-import { createHash, type BinaryLike } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 // Code unit order, the same order Array#sort gives strings by default.
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -33,7 +33,7 @@ export function canonicalJson(value: unknown): string {
  * @param data The bytes or text.
  * @returns The digest.
  */
-export const sha256 = (data: BinaryLike): string =>
+export const sha256 = (data: string | NodeJS.ArrayBufferView): string =>
   `sha256:${createHash('sha256').update(data).digest('hex')}`;
 
 /**
