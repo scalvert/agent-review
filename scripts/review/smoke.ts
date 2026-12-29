@@ -1,6 +1,6 @@
 import { run } from '@ai-hero/sandcastle';
 import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt';
-import { REVIEW_AGENTS } from './agents.js';
+import { reviewAgents } from './agents.js';
 
 /**
  * Sends one trivial prompt to each review agent and prints its reply.
@@ -14,7 +14,7 @@ import { REVIEW_AGENTS } from './agents.js';
 const PROMPT = 'Reply with the single word READY and nothing else. Do not run any tools.';
 
 let isFailed = false;
-for (const agent of REVIEW_AGENTS) {
+for (const agent of reviewAgents()) {
   const label = `${agent.name} (${agent.model}, family ${agent.family})`;
   const replies: string[] = [];
   try {

@@ -1,9 +1,11 @@
 // Who reviews the factory's pull requests and how their verdicts decide the
 // merge. A fake runner stands in for Sandcastle: it builds each reviewer's
 // command, as Sandcastle would, and plays back a verdict. No model is called.
-import { test } from 'vitest';
+import { afterAll, beforeAll, test, vi } from 'vitest';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
-import { CODEX_MODEL } from '../scripts/review/agents.ts';
 import {
   APPROVE,
   CHANGES,
@@ -12,6 +14,17 @@ import {
   type ReviewRunOptions,
   type ReviewRunResult,
 } from '../.sandcastle/reviewers.ts';
+
+// The Codex reviewer runs the model Codex's config sets, so each test reads a temporary one.
+const CODEX_MODEL = 'gpt-test';
+beforeAll(() => {
+  const codexHome = mkdtempSync(path.join(tmpdir(), 'codex-home-'));
+  writeFileSync(path.join(codexHome, 'config.toml'), `model = "${CODEX_MODEL}"\n`);
+  vi.stubEnv('CODEX_HOME', codexHome);
+});
+afterAll(() => {
+  vi.unstubAllEnvs();
+});
 
 const request = (changedFiles: string[]): ReviewRequest => ({
   prNumber: 80,

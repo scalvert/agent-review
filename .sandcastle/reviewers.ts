@@ -1,5 +1,5 @@
 import { claudeCode, type AgentProvider, type AgentStreamEvent, type RunOptions } from "@ai-hero/sandcastle";
-import { CODEX_MODEL, readOnlyCodex } from "../scripts/review/agents.ts";
+import { codexModel, readOnlyCodex } from "../scripts/review/agents.ts";
 
 /**
  * Who reviews a pull request, and how their verdicts become the review's
@@ -34,12 +34,14 @@ export interface Reviewer {
 /** The Claude model the second reviewer runs, as Claude Code names it. */
 export const CLAUDE_REVIEW_MODEL = "opus";
 
-/** The reviewer every pull request gets: Codex in its read-only sandbox. */
-export const CODEX_REVIEWER: Reviewer = {
-  name: "codex",
-  model: `openai/${CODEX_MODEL}`,
-  agent: () => readOnlyCodex(CODEX_MODEL),
-};
+/**
+ * The reviewer every pull request gets: Codex in its read-only sandbox.
+ * @param model The Codex model, by default the one Codex's own config sets.
+ * @returns The reviewer.
+ */
+export function codexReviewer(model: string = codexModel()): Reviewer {
+  return { name: "codex", model: `openai/${model}`, agent: () => readOnlyCodex(model) };
+}
 
 /**
  * The second reviewer, on Claude. It may run the repository's checks, and it
@@ -92,7 +94,8 @@ export const SECOND_REVIEW_PATHS = ["schema/", "src/cli/", "test/__snapshots__/"
  */
 export function reviewersFor(changedFiles: readonly string[]): Reviewer[] {
   const needsSecond = changedFiles.some((file) => SECOND_REVIEW_PATHS.some((path) => file.startsWith(path)));
-  return needsSecond ? [CODEX_REVIEWER, CLAUDE_REVIEWER] : [CODEX_REVIEWER];
+  const codex = codexReviewer();
+  return needsSecond ? [codex, CLAUDE_REVIEWER] : [codex];
 }
 
 /** What one reviewer said. */

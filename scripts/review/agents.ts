@@ -1,4 +1,7 @@
 import { claudeCode, codex, type AgentProvider } from '@ai-hero/sandcastle';
+import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
 import { defaultFamily } from '../../src/index.ts';
 
 /**
@@ -36,9 +39,31 @@ The Claude model, as Claude Code names it.
  */
 export const CLAUDE_MODEL = 'claude-opus-5-5';
 /**
-The Codex model, as Codex names it.
+ * The model Codex runs: the top-level `model` setting in Codex's own config,
+ * `$CODEX_HOME/config.toml` or else `~/.codex/config.toml`. The review takes
+ * it from there instead of naming one, because which models work depends on
+ * how Codex logs in: a ChatGPT login refuses models that an API key accepts.
+ * @param environment The variables to read `CODEX_HOME` from.
+ * @param home The user's home directory.
+ * @returns The model's name, as Codex names it.
  */
-export const CODEX_MODEL = 'gpt-5.4';
+export function codexModel(
+  environment: NodeJS.ProcessEnv = process.env,
+  home: string = homedir()
+): string {
+  const file = path.join(environment.CODEX_HOME || path.join(home, '.codex'), 'config.toml');
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
+  // Settings after the first [table] header belong to that table, such as a profile's model.
+  const firstTable = lines.findIndex((line) => line.trimStart().startsWith('['));
+  const topLevel = firstTable === -1 ? lines : lines.slice(0, firstTable);
+  const model = topLevel.map((line) => /^\s*model\s*=\s*"([^"]+)"/.exec(line)?.[1]).find(Boolean);
+  if (!model) {
+    throw new Error(
+      `The Codex reviewer runs the model set in ${file}, and ${existsSync(file) ? 'it sets none' : 'that file does not exist'}. Add \`model = "<name>"\` at the top of it, naming a model your Codex login can use.`
+    );
+  }
+  return model;
+}
 
 /**
  * Commands a reviewer may run. Each is read-only: it reads the repository or
@@ -149,7 +174,7 @@ export function makeCodexReadOnly(base: AgentProvider): AgentProvider {
  * @param model The Codex model, as Codex names it.
  * @returns The Sandcastle agent provider.
  */
-export function readOnlyCodex(model: string = CODEX_MODEL): AgentProvider {
+export function readOnlyCodex(model: string = codexModel()): AgentProvider {
   return makeCodexReadOnly(codex(model));
 }
 
@@ -169,9 +194,13 @@ export function defineAgent(
 }
 
 /**
-The two agents a review uses, one per model family.
+ * The two agents a review uses, one per model family.
+ * @returns Claude Code, and Codex on the model its config sets.
  */
-export const REVIEW_AGENTS: readonly ReviewAgent[] = [
-  defineAgent('claude-code', `anthropic/${CLAUDE_MODEL}`, () => readOnlyClaudeCode()),
-  defineAgent('codex', `openai/${CODEX_MODEL}`, () => readOnlyCodex()),
-];
+export function reviewAgents(): ReviewAgent[] {
+  const model = codexModel();
+  return [
+    defineAgent('claude-code', `anthropic/${CLAUDE_MODEL}`, () => readOnlyClaudeCode()),
+    defineAgent('codex', `openai/${model}`, () => readOnlyCodex(model)),
+  ];
+}
