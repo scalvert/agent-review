@@ -91,12 +91,9 @@ function machine() {
  * @param overrides Returns an answer for a line it handles, or nothing to fall through.
  * @returns The answer function for {@link recorder}.
  */
-function installAnswers(
-  clone: string,
-  overrides: (line: string) => CommandResult | undefined = () => {}
-) {
+function installAnswers(clone: string, overrides?: (line: string) => CommandResult | undefined) {
   return (line: string) => {
-    const override = overrides(line);
+    const override = overrides?.(line);
     if (override) return override;
     if (line.startsWith('git clone')) {
       mkdirSync(path.join(clone, '.sandcastle'), { recursive: true });
