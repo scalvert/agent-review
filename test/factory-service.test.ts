@@ -4,10 +4,20 @@
 // uses a temporary home directory.
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  defaultServiceRoot,
+  findOnPath,
   installService,
   keepAwake,
   launchAgentPlist,
@@ -58,18 +68,75 @@ function recorder(answer: (line: string, options: RunOptions | undefined) => Com
 const ORIGIN = 'https://example.com/owner/widget.git';
 const REPOSITORY = 'widget';
 const LABEL = 'dev.sandcastle.factory.widget';
+const ENV_FILE = path.join('.sandcastle', '.env');
+
+/**
+ * A temporary machine: a home, a checkout of the repository with its
+ * .sandcastle/.env, and the default place for the factory beside it.
+ * @returns The directories, and the service's paths for that place.
+ */
+function machine() {
+  const directory = home();
+  const checkout = path.join(directory, 'work', REPOSITORY);
+  mkdirSync(path.join(checkout, '.sandcastle'), { recursive: true });
+  writeFileSync(path.join(checkout, ENV_FILE), 'TOKEN=secret\n');
+  const root = defaultServiceRoot(checkout, REPOSITORY);
+  return { home: directory, checkout, root, paths: servicePaths(directory, REPOSITORY, root) };
+}
+
+/**
+ * Answers the installer's commands the way a working machine does: `git
+ * clone` makes the clone's directory, and `launchctl print` finds no service.
+ * @param clone The clone's path.
+ * @param overrides Returns an answer for a line it handles, or nothing to fall through.
+ * @returns The answer function for {@link recorder}.
+ */
+function installAnswers(clone: string, overrides?: (line: string) => CommandResult | undefined) {
+  return (line: string) => {
+    const override = overrides?.(line);
+    if (override) return override;
+    if (line.startsWith('git clone')) {
+      mkdirSync(path.join(clone, '.sandcastle'), { recursive: true });
+      return ok();
+    }
+    if (line.startsWith('launchctl print')) return failed('not found');
+    if (line.endsWith('git config user.email')) return ok('factory@example.com\n');
+    if (line.endsWith('gh api user --jq .login')) return ok('owner\n');
+    return ok();
+  };
+}
+
+const install = (
+  setup: ReturnType<typeof machine>,
+  runner: ReturnType<typeof recorder>['runner'],
+  searchPath = '/usr/bin'
+) =>
+  installService({
+    home: setup.home,
+    uid: 501,
+    platform: 'darwin',
+    runner,
+    origin: ORIGIN,
+    root: setup.root,
+    checkout: setup.checkout,
+    searchPath,
+    user: 'someone',
+  });
 
 test('the plist keeps the supervisor alive from the clone and logs to the factory log', () => {
-  const paths = servicePaths('/Users/someone', REPOSITORY);
+  const paths = servicePaths('/Users/someone', REPOSITORY, '/Users/someone/work/widget-factory');
   const plist = launchAgentPlist(paths, '/opt/homebrew/bin:/usr/bin');
   assert.ok(plist.includes(`<key>Label</key>\n  <string>${LABEL}</string>`));
   assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
   assert.match(
     plist,
-    /<key>WorkingDirectory<\/key>\s*<string>\/Users\/someone\/.local\/share\/sandcastle-factory\/widget\/clone<\/string>/
+    /<key>WorkingDirectory<\/key>\s*<string>\/Users\/someone\/work\/widget-factory\/clone<\/string>/
   );
-  assert.match(plist, /<string>factory:service<\/string>/);
+  assert.match(
+    plist,
+    /<array>\s*<string>\/usr\/bin\/env<\/string>\s*<string>npm<\/string>\s*<string>run<\/string>\s*<string>--silent<\/string>\s*<string>factory:service<\/string>\s*<\/array>/
+  );
   assert.match(
     plist,
     /<key>StandardOutPath<\/key>\s*<string>\/Users\/someone\/Library\/Logs\/sandcastle-factory-widget.log<\/string>/
@@ -81,6 +148,15 @@ test('the plist keeps the supervisor alive from the clone and logs to the factor
   assert.match(plist, /<key>PATH<\/key>\s*<string>\/opt\/homebrew\/bin:\/usr\/bin<\/string>/);
 });
 
+test('the plist starts the service through mise exec in the clone when given mise', () => {
+  const paths = servicePaths('/Users/someone', REPOSITORY, '/Users/someone/work/widget-factory');
+  const plist = launchAgentPlist(paths, '/usr/bin', '/opt/homebrew/bin/mise');
+  assert.match(
+    plist,
+    /<array>\s*<string>\/opt\/homebrew\/bin\/mise<\/string>\s*<string>exec<\/string>\s*<string>-C<\/string>\s*<string>\/Users\/someone\/work\/widget-factory\/clone<\/string>\s*<string>--<\/string>\s*<string>npm<\/string>/
+  );
+});
+
 test('the service names come from the repository the origin points at', () => {
   assert.equal(repoName('https://github.com/scalvert/ptal.git'), 'ptal');
   assert.equal(repoName('git@github.com:scalvert/ptal.git'), 'ptal');
@@ -88,19 +164,29 @@ test('the service names come from the repository the origin points at', () => {
   assert.equal(repoName('/srv/git/my.repo'), 'my.repo');
   assert.throws(() => repoName(''), /does not end in a repository name/);
   assert.throws(() => repoName('git@example.com:'), /does not end in a repository name/);
-  const paths = servicePaths('/Users/someone', 'ptal');
+  const paths = servicePaths('/Users/someone', 'ptal', '/Users/someone/work/ptal-factory');
   assert.equal(paths.label, 'dev.sandcastle.factory.ptal');
-  assert.equal(paths.clone, '/Users/someone/.local/share/sandcastle-factory/ptal/clone');
+  assert.equal(paths.clone, '/Users/someone/work/ptal-factory/clone');
+  assert.equal(paths.good, '/Users/someone/work/ptal-factory/good');
   assert.equal(paths.log, '/Users/someone/Library/Logs/sandcastle-factory-ptal.log');
   assert.equal(
     paths.plist,
     '/Users/someone/Library/LaunchAgents/dev.sandcastle.factory.ptal.plist'
   );
-  assert.notEqual(servicePaths('/Users/someone', 'castlewatch').root, paths.root);
+});
+
+test('the factory lives beside the checkout it was installed from by default', () => {
+  assert.equal(
+    defaultServiceRoot('/Users/someone/work/ptal', 'ptal'),
+    '/Users/someone/work/ptal-factory'
+  );
 });
 
 test('the plist escapes paths that hold XML characters', () => {
-  const plist = launchAgentPlist(servicePaths('/Users/a&b', REPOSITORY), '/usr/bin');
+  const plist = launchAgentPlist(
+    servicePaths('/Users/a&b', REPOSITORY, '/Users/a&b/w'),
+    '/usr/bin'
+  );
   assert.match(plist, /\/Users\/a&amp;b\//);
   assert.doesNotMatch(plist, /a&b/);
 });
@@ -112,47 +198,151 @@ test("the service's PATH drops the installing checkout's node_modules/.bin", () 
   );
 });
 
-test('install clones the repository, writes the plist and loads it', () => {
+test('a program is found on the first PATH directory that has it', () => {
   const directory = home();
-  const fake = recorder((line) =>
-    line.startsWith('launchctl print') ? failed('not found') : ok()
+  mkdirSync(path.join(directory, 'b'));
+  writeFileSync(path.join(directory, 'b', 'mise'), '');
+  assert.equal(
+    findOnPath('mise', `${directory}/a:${directory}/b`),
+    path.join(directory, 'b', 'mise')
   );
-  installService({
-    home: directory,
-    uid: 501,
-    platform: 'darwin',
-    runner: fake.runner,
-    origin: ORIGIN,
-    searchPath: '/usr/bin',
-  });
-  const paths = servicePaths(directory, REPOSITORY);
+  assert.equal(findOnPath('gh', `${directory}/a:${directory}/b`), undefined);
+});
+
+test('install clones, copies .env, checks git and gh as the service, then loads it', () => {
+  const setup = machine();
+  const { paths } = setup;
+  const fake = recorder(installAnswers(paths.clone));
+  const done = install(setup, fake.runner);
   assert.deepEqual(fake.lines(), [
     `git clone --quiet ${ORIGIN} ${paths.clone}`,
-    'npm ci --silent',
+    '/usr/bin/env npm ci --silent',
+    '/usr/bin/env git config user.email',
+    '/usr/bin/env gh api user --jq .login',
+    `/usr/bin/env gh repo view ${ORIGIN} --json name`,
     `launchctl print gui/501/${LABEL}`,
     `launchctl bootstrap gui/501 ${paths.plist}`,
   ]);
-  assert.equal(fake.calls[1]?.options?.cwd, paths.clone);
+  // The checks run in the clone with only what launchd gives the service.
+  assert.equal(fake.calls[2]?.options?.cwd, paths.clone);
+  assert.deepEqual(fake.calls[2]?.options?.env, {
+    HOME: setup.home,
+    USER: 'someone',
+    LOGNAME: 'someone',
+    PATH: '/usr/bin',
+  });
+  assert.equal(readFileSync(path.join(paths.clone, ENV_FILE), 'utf8'), 'TOKEN=secret\n');
+  assert.equal(statSync(path.join(paths.clone, ENV_FILE)).mode & 0o777, 0o600);
+  assert.ok(
+    done.includes(
+      `The factory in ${paths.clone} commits as factory@example.com and uses GitHub as owner.`
+    )
+  );
   assert.match(readFileSync(paths.plist, 'utf8'), /<key>KeepAlive<\/key>/);
   assert.ok(existsSync(path.dirname(paths.log)));
 });
 
+test('install runs the checks and the service through mise when the repository uses it', () => {
+  const setup = machine();
+  const { paths } = setup;
+  const bin = path.join(setup.home, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'mise'), '');
+  const fake = recorder(
+    installAnswers(paths.clone, (line) => {
+      if (!line.startsWith('git clone')) return;
+      mkdirSync(path.join(paths.clone, '.sandcastle'), { recursive: true });
+      writeFileSync(path.join(paths.clone, 'mise.toml'), '[tools]\nnode = "22"\n');
+      return ok();
+    })
+  );
+  install(setup, fake.runner, `${bin}:/usr/bin`);
+  const mise = `${bin}/mise exec -C ${paths.clone} --`;
+  assert.deepEqual(fake.lines().slice(1, 5), [
+    `${mise} npm ci --silent`,
+    `${mise} git config user.email`,
+    `${mise} gh api user --jq .login`,
+    `${mise} gh repo view ${ORIGIN} --json name`,
+  ]);
+  assert.match(readFileSync(paths.plist, 'utf8'), /<string>exec<\/string>\s*<string>-C<\/string>/);
+});
+
+test('install refuses a repository that uses mise when mise is not on the PATH', () => {
+  const setup = machine();
+  const { paths } = setup;
+  const fake = recorder(
+    installAnswers(paths.clone, (line) => {
+      if (!line.startsWith('git clone')) return;
+      mkdirSync(path.join(paths.clone, '.sandcastle'), { recursive: true });
+      writeFileSync(path.join(paths.clone, 'mise.toml'), '');
+      return ok();
+    })
+  );
+  assert.throws(
+    () => install(setup, fake.runner, path.join(setup.home, 'empty')),
+    /mise is not on the PATH/
+  );
+  assert.ok(!existsSync(paths.plist));
+});
+
+test('install stops before loading when gh cannot reach the repository as the service', () => {
+  const setup = machine();
+  const { paths } = setup;
+  const fake = recorder(
+    installAnswers(paths.clone, (line) =>
+      line.endsWith('gh api user --jq .login')
+        ? failed('To get started with GitHub CLI, please run:  gh auth login')
+        : undefined
+    )
+  );
+  assert.throws(
+    () => install(setup, fake.runner),
+    /Reading the GitHub account gh uses failed with status 1: To get started[\s\S]*only HOME, USER, LOGNAME and PATH set[\s\S]*--dir[\s\S]*was not loaded/
+  );
+  assert.ok(!existsSync(paths.plist));
+  assert.ok(fake.lines().every((line) => !line.startsWith('launchctl bootstrap')));
+});
+
+test('install keeps a clone that already has .env and refuses when neither place has one', () => {
+  const setup = machine();
+  const { paths } = setup;
+  mkdirSync(path.join(paths.clone, '.sandcastle'), { recursive: true });
+  writeFileSync(path.join(paths.clone, ENV_FILE), 'TOKEN=clone\n');
+  const fake = recorder(
+    installAnswers(paths.clone, (line) =>
+      line.endsWith('remote get-url origin') ? ok(ORIGIN) : undefined
+    )
+  );
+  install(setup, fake.runner);
+  assert.equal(readFileSync(path.join(paths.clone, ENV_FILE), 'utf8'), 'TOKEN=clone\n');
+
+  const bare = machine();
+  rmSync(path.join(bare.checkout, ENV_FILE));
+  assert.throws(
+    () => install(bare, recorder(installAnswers(bare.paths.clone)).runner),
+    /log in with \.sandcastle\/\.env, and neither .* nor .* has one/
+  );
+});
+
 test('install replaces a loaded service and keeps an existing clone of the same repository', () => {
-  const directory = home();
-  const paths = servicePaths(directory, REPOSITORY);
-  mkdirSync(paths.clone, { recursive: true });
-  const fake = recorder((line) => (line.endsWith('remote get-url origin') ? ok(ORIGIN) : ok()));
-  installService({
-    home: directory,
-    uid: 501,
-    platform: 'darwin',
-    runner: fake.runner,
-    origin: ORIGIN,
-    searchPath: '/usr/bin',
-  });
-  assert.deepEqual(fake.lines(), [
+  const setup = machine();
+  const { paths } = setup;
+  mkdirSync(path.join(paths.clone, '.sandcastle'), { recursive: true });
+  const fake = recorder(
+    installAnswers(paths.clone, (line) =>
+      line.endsWith('remote get-url origin')
+        ? ok(ORIGIN)
+        : line.startsWith('launchctl print')
+          ? ok()
+          : undefined
+    )
+  );
+  install(setup, fake.runner);
+  assert.deepEqual(fake.lines().slice(0, 2), [
     `git -C ${paths.clone} remote get-url origin`,
-    'npm ci --silent',
+    '/usr/bin/env npm ci --silent',
+  ]);
+  assert.deepEqual(fake.lines().slice(-3), [
     `launchctl print gui/501/${LABEL}`,
     `launchctl bootout gui/501/${LABEL}`,
     `launchctl bootstrap gui/501 ${paths.plist}`,
@@ -160,22 +350,14 @@ test('install replaces a loaded service and keeps an existing clone of the same 
 });
 
 test('install refuses a clone of another repository and says what to do', () => {
-  const directory = home();
-  mkdirSync(servicePaths(directory, REPOSITORY).clone, { recursive: true });
+  const setup = machine();
+  mkdirSync(setup.paths.clone, { recursive: true });
   const fake = recorder(() => ok('https://example.com/other.git'));
   assert.throws(
-    () =>
-      installService({
-        home: directory,
-        uid: 501,
-        platform: 'darwin',
-        runner: fake.runner,
-        origin: ORIGIN,
-        searchPath: '/usr/bin',
-      }),
+    () => install(setup, fake.runner),
     /is a clone of https:\/\/example.com\/other.git.*Move it aside/
   );
-  assert.ok(!existsSync(servicePaths(directory, REPOSITORY).plist));
+  assert.ok(!existsSync(setup.paths.plist));
 });
 
 test('install refuses to run off macOS', () => {
@@ -188,7 +370,10 @@ test('install refuses to run off macOS', () => {
         platform: 'linux',
         runner: fake.runner,
         origin: ORIGIN,
+        root: '/r',
+        checkout: '/c',
         searchPath: '/usr/bin',
+        user: 'someone',
       }),
     /runs on macOS under launchd, and this is linux/
   );
@@ -196,40 +381,34 @@ test('install refuses to run off macOS', () => {
 });
 
 test('install reports a failed load with launchctl’s reason', () => {
-  const fake = recorder((line) =>
-    line.startsWith('launchctl print')
-      ? failed('not found')
-      : line.startsWith('launchctl bootstrap')
+  const setup = machine();
+  const fake = recorder(
+    installAnswers(setup.paths.clone, (line) =>
+      line.startsWith('launchctl bootstrap')
         ? failed('Bootstrap failed: 5: Input/output error')
-        : ok()
+        : undefined
+    )
   );
   assert.throws(
-    () =>
-      installService({
-        home: home(),
-        uid: 501,
-        platform: 'darwin',
-        runner: fake.runner,
-        origin: ORIGIN,
-        searchPath: '/usr/bin',
-      }),
+    () => install(setup, fake.runner),
     /Loading the factory service failed with status 1: Bootstrap failed/
   );
 });
 
 test('uninstall stops the service and removes the plist, keeping the clone and the log', () => {
-  const directory = home();
-  const paths = servicePaths(directory, REPOSITORY);
+  const setup = machine();
+  const { paths } = setup;
   mkdirSync(path.dirname(paths.plist), { recursive: true });
   writeFileSync(paths.plist, 'plist');
   mkdirSync(paths.clone, { recursive: true });
   const fake = recorder(() => ok());
   uninstallService({
-    home: directory,
+    home: setup.home,
     uid: 501,
     platform: 'darwin',
     runner: fake.runner,
     origin: ORIGIN,
+    root: setup.root,
   });
   assert.deepEqual(fake.lines(), [
     `launchctl print gui/501/${LABEL}`,
@@ -249,6 +428,7 @@ test('uninstall fails with a reason when the service is not installed', () => {
         platform: 'darwin',
         runner: fake.runner,
         origin: ORIGIN,
+        root: '/r',
       }),
     /The factory service is not installed/
   );
@@ -314,7 +494,7 @@ function fakeClone(options: CloneSetup) {
  */
 function supervisor(runner: ReturnType<typeof recorder>['runner']) {
   const directory = home();
-  const paths = servicePaths(directory, REPOSITORY);
+  const paths = servicePaths(directory, REPOSITORY, path.join(directory, 'factory'));
   mkdirSync(paths.root, { recursive: true });
   const alerts: string[] = [];
   const logged: string[] = [];
