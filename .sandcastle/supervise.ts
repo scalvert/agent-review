@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { commandRunner, servicePaths, supervisePass } from "./service.ts";
+import { commandRunner, repoName, servicePaths, supervisePass } from "./service.ts";
 
 /**
  * The process the LaunchAgent keeps alive (`npm run factory:service`). It runs
@@ -11,7 +11,13 @@ import { commandRunner, servicePaths, supervisePass } from "./service.ts";
  */
 const PASS_INTERVAL_MS = 60_000;
 
-const paths = servicePaths(homedir());
+const origin = commandRunner("git", ["remote", "get-url", "origin"]);
+if (origin.status !== 0) {
+  console.error(`The factory service runs from its own clone, and ${process.cwd()} has no \`origin\` remote. Install it with \`npm run factory:install\`.`);
+  process.exit(1);
+}
+const repository = repoName(origin.stdout);
+const paths = servicePaths(homedir(), repository);
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
@@ -20,9 +26,10 @@ const alert = (message: string) => {
   console.error(`${stamp()} Alert for the owner: ${message}`);
   commandRunner("osascript", [
     "-e", "on run argv",
-    "-e", 'display notification (item 1 of argv) with title "ptal factory"',
+    "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
     "-e", "end run",
     message,
+    `${repository} factory`,
   ]);
 };
 

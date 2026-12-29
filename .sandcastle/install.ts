@@ -15,18 +15,19 @@ if (action !== "install" && action !== "uninstall") {
   process.exit(2);
 }
 
-const machine = { home: homedir(), uid: process.getuid?.() ?? 0, platform: process.platform, runner: commandRunner };
 try {
-  let done: string[];
-  if (action === "install") {
-    const origin = commandRunner("git", ["remote", "get-url", "origin"]);
-    if (origin.status !== 0) {
-      throw new Error("This checkout has no `origin` remote to clone the factory from. Run the installer from a clone of the repository.");
-    }
-    done = installService({ ...machine, origin: origin.stdout.trim(), searchPath: process.env.PATH ?? "" });
-  } else {
-    done = uninstallService(machine);
+  const origin = commandRunner("git", ["remote", "get-url", "origin"]);
+  if (origin.status !== 0) {
+    throw new Error("This checkout has no `origin` remote, which names the factory and its clone. Run the installer from a clone of the repository.");
   }
+  const machine = {
+    home: homedir(),
+    uid: process.getuid?.() ?? 0,
+    platform: process.platform,
+    runner: commandRunner,
+    origin: origin.stdout.trim(),
+  };
+  const done = action === "install" ? installService({ ...machine, searchPath: process.env.PATH ?? "" }) : uninstallService(machine);
   for (const line of done) console.log(line);
 } catch (error) {
   console.error((error as Error).message);

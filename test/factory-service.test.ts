@@ -11,7 +11,7 @@ import {
   installService,
   keepAwake,
   launchAgentPlist,
-  SERVICE_LABEL,
+  repoName,
   servicePath,
   servicePaths,
   shouldUpdate,
@@ -55,32 +55,52 @@ function recorder(answer: (line: string, options: RunOptions | undefined) => Com
   };
 }
 
-const ORIGIN = 'https://example.com/owner/agent-review.git';
+const ORIGIN = 'https://example.com/owner/widget.git';
+const REPOSITORY = 'widget';
+const LABEL = 'dev.sandcastle.factory.widget';
 
 test('the plist keeps the supervisor alive from the clone and logs to the factory log', () => {
-  const paths = servicePaths('/Users/someone');
+  const paths = servicePaths('/Users/someone', REPOSITORY);
   const plist = launchAgentPlist(paths, '/opt/homebrew/bin:/usr/bin');
-  assert.ok(plist.includes(`<key>Label</key>\n  <string>${SERVICE_LABEL}</string>`));
+  assert.ok(plist.includes(`<key>Label</key>\n  <string>${LABEL}</string>`));
   assert.match(plist, /<key>KeepAlive<\/key>\s*<true\/>/);
   assert.match(plist, /<key>RunAtLoad<\/key>\s*<true\/>/);
   assert.match(
     plist,
-    /<key>WorkingDirectory<\/key>\s*<string>\/Users\/someone\/.local\/share\/ptal-factory\/agent-review<\/string>/
+    /<key>WorkingDirectory<\/key>\s*<string>\/Users\/someone\/.local\/share\/sandcastle-factory\/widget\/clone<\/string>/
   );
   assert.match(plist, /<string>factory:service<\/string>/);
   assert.match(
     plist,
-    /<key>StandardOutPath<\/key>\s*<string>\/Users\/someone\/Library\/Logs\/ptal-factory.log<\/string>/
+    /<key>StandardOutPath<\/key>\s*<string>\/Users\/someone\/Library\/Logs\/sandcastle-factory-widget.log<\/string>/
   );
   assert.match(
     plist,
-    /<key>StandardErrorPath<\/key>\s*<string>\/Users\/someone\/Library\/Logs\/ptal-factory.log<\/string>/
+    /<key>StandardErrorPath<\/key>\s*<string>\/Users\/someone\/Library\/Logs\/sandcastle-factory-widget.log<\/string>/
   );
   assert.match(plist, /<key>PATH<\/key>\s*<string>\/opt\/homebrew\/bin:\/usr\/bin<\/string>/);
 });
 
+test('the service names come from the repository the origin points at', () => {
+  assert.equal(repoName('https://github.com/scalvert/ptal.git'), 'ptal');
+  assert.equal(repoName('git@github.com:scalvert/ptal.git'), 'ptal');
+  assert.equal(repoName('https://github.com/scalvert/castlewatch/\n'), 'castlewatch');
+  assert.equal(repoName('/srv/git/my.repo'), 'my.repo');
+  assert.throws(() => repoName(''), /does not end in a repository name/);
+  assert.throws(() => repoName('git@example.com:'), /does not end in a repository name/);
+  const paths = servicePaths('/Users/someone', 'ptal');
+  assert.equal(paths.label, 'dev.sandcastle.factory.ptal');
+  assert.equal(paths.clone, '/Users/someone/.local/share/sandcastle-factory/ptal/clone');
+  assert.equal(paths.log, '/Users/someone/Library/Logs/sandcastle-factory-ptal.log');
+  assert.equal(
+    paths.plist,
+    '/Users/someone/Library/LaunchAgents/dev.sandcastle.factory.ptal.plist'
+  );
+  assert.notEqual(servicePaths('/Users/someone', 'castlewatch').root, paths.root);
+});
+
 test('the plist escapes paths that hold XML characters', () => {
-  const plist = launchAgentPlist(servicePaths('/Users/a&b'), '/usr/bin');
+  const plist = launchAgentPlist(servicePaths('/Users/a&b', REPOSITORY), '/usr/bin');
   assert.match(plist, /\/Users\/a&amp;b\//);
   assert.doesNotMatch(plist, /a&b/);
 });
@@ -105,11 +125,11 @@ test('install clones the repository, writes the plist and loads it', () => {
     origin: ORIGIN,
     searchPath: '/usr/bin',
   });
-  const paths = servicePaths(directory);
+  const paths = servicePaths(directory, REPOSITORY);
   assert.deepEqual(fake.lines(), [
     `git clone --quiet ${ORIGIN} ${paths.clone}`,
     'npm ci --silent',
-    `launchctl print gui/501/${SERVICE_LABEL}`,
+    `launchctl print gui/501/${LABEL}`,
     `launchctl bootstrap gui/501 ${paths.plist}`,
   ]);
   assert.equal(fake.calls[1]?.options?.cwd, paths.clone);
@@ -119,7 +139,7 @@ test('install clones the repository, writes the plist and loads it', () => {
 
 test('install replaces a loaded service and keeps an existing clone of the same repository', () => {
   const directory = home();
-  const paths = servicePaths(directory);
+  const paths = servicePaths(directory, REPOSITORY);
   mkdirSync(paths.clone, { recursive: true });
   const fake = recorder((line) => (line.endsWith('remote get-url origin') ? ok(ORIGIN) : ok()));
   installService({
@@ -133,15 +153,15 @@ test('install replaces a loaded service and keeps an existing clone of the same 
   assert.deepEqual(fake.lines(), [
     `git -C ${paths.clone} remote get-url origin`,
     'npm ci --silent',
-    `launchctl print gui/501/${SERVICE_LABEL}`,
-    `launchctl bootout gui/501/${SERVICE_LABEL}`,
+    `launchctl print gui/501/${LABEL}`,
+    `launchctl bootout gui/501/${LABEL}`,
     `launchctl bootstrap gui/501 ${paths.plist}`,
   ]);
 });
 
 test('install refuses a clone of another repository and says what to do', () => {
   const directory = home();
-  mkdirSync(servicePaths(directory).clone, { recursive: true });
+  mkdirSync(servicePaths(directory, REPOSITORY).clone, { recursive: true });
   const fake = recorder(() => ok('https://example.com/other.git'));
   assert.throws(
     () =>
@@ -155,7 +175,7 @@ test('install refuses a clone of another repository and says what to do', () => 
       }),
     /is a clone of https:\/\/example.com\/other.git.*Move it aside/
   );
-  assert.ok(!existsSync(servicePaths(directory).plist));
+  assert.ok(!existsSync(servicePaths(directory, REPOSITORY).plist));
 });
 
 test('install refuses to run off macOS', () => {
@@ -199,15 +219,21 @@ test('install reports a failed load with launchctl’s reason', () => {
 
 test('uninstall stops the service and removes the plist, keeping the clone and the log', () => {
   const directory = home();
-  const paths = servicePaths(directory);
+  const paths = servicePaths(directory, REPOSITORY);
   mkdirSync(path.dirname(paths.plist), { recursive: true });
   writeFileSync(paths.plist, 'plist');
   mkdirSync(paths.clone, { recursive: true });
   const fake = recorder(() => ok());
-  uninstallService({ home: directory, uid: 501, platform: 'darwin', runner: fake.runner });
+  uninstallService({
+    home: directory,
+    uid: 501,
+    platform: 'darwin',
+    runner: fake.runner,
+    origin: ORIGIN,
+  });
   assert.deepEqual(fake.lines(), [
-    `launchctl print gui/501/${SERVICE_LABEL}`,
-    `launchctl bootout gui/501/${SERVICE_LABEL}`,
+    `launchctl print gui/501/${LABEL}`,
+    `launchctl bootout gui/501/${LABEL}`,
   ]);
   assert.ok(!existsSync(paths.plist));
   assert.ok(existsSync(paths.clone));
@@ -216,7 +242,14 @@ test('uninstall stops the service and removes the plist, keeping the clone and t
 test('uninstall fails with a reason when the service is not installed', () => {
   const fake = recorder(() => failed('not found'));
   assert.throws(
-    () => uninstallService({ home: home(), uid: 501, platform: 'darwin', runner: fake.runner }),
+    () =>
+      uninstallService({
+        home: home(),
+        uid: 501,
+        platform: 'darwin',
+        runner: fake.runner,
+        origin: ORIGIN,
+      }),
     /The factory service is not installed/
   );
 });
@@ -281,7 +314,7 @@ function fakeClone(options: CloneSetup) {
  */
 function supervisor(runner: ReturnType<typeof recorder>['runner']) {
   const directory = home();
-  const paths = servicePaths(directory);
+  const paths = servicePaths(directory, REPOSITORY);
   mkdirSync(paths.root, { recursive: true });
   const alerts: string[] = [];
   const logged: string[] = [];

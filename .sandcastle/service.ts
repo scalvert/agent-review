@@ -9,8 +9,6 @@ import path from "node:path";
  * `caffeinate` or GitHub.
  */
 
-/** The LaunchAgent's label, also the plist's file name without `.plist`. */
-export const SERVICE_LABEL = "dev.ptal.factory";
 
 /** The script the supervisor runs for each pass, relative to the clone. */
 export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
@@ -61,8 +59,26 @@ export const commandRunner: Runner = (command, commandArguments, options = {}) =
   };
 };
 
-/** Where the service keeps its clone, state, log and plist. */
+/**
+ * The name of the repository a clone URL points at, such as `ptal` for
+ * `https://github.com/scalvert/ptal.git` or `git@github.com:scalvert/ptal.git`.
+ * Every name the service gives its files and its LaunchAgent comes from it, so
+ * one Mac can run a factory for each repository that uses one.
+ * @param origin The URL of the repository's `origin` remote.
+ * @returns The repository's name.
+ */
+export function repoName(origin: string): string {
+  const name = origin.trim().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).pop() ?? "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    throw new Error(`Cannot name the factory service after ${JSON.stringify(origin)}: it does not end in a repository name.`);
+  }
+  return name;
+}
+
+/** Where the service keeps its clone, state, log and plist, and the label launchd knows it by. */
 export interface ServicePaths {
+  /** The LaunchAgent's label, also the plist's file name without `.plist`. */
+  label: string;
   /** The directory that holds the clone and the version files. */
   root: string;
   /** The factory's own clone of the repository. */
@@ -80,20 +96,23 @@ export interface ServicePaths {
 }
 
 /**
- * The service's paths under a home directory.
+ * The service's paths under a home directory for one repository's factory.
  * @param home The user's home directory.
+ * @param repository The repository's name, from `repoName`.
  * @returns The paths.
  */
-export function servicePaths(home: string): ServicePaths {
-  const root = path.join(home, ".local", "share", "ptal-factory");
+export function servicePaths(home: string, repository: string): ServicePaths {
+  const root = path.join(home, ".local", "share", "sandcastle-factory", repository);
+  const label = `dev.sandcastle.factory.${repository}`;
   return {
+    label,
     root,
-    clone: path.join(root, "agent-review"),
+    clone: path.join(root, "clone"),
     good: path.join(root, "good"),
     bad: path.join(root, "bad"),
     trial: path.join(root, "trial"),
-    log: path.join(home, "Library", "Logs", "ptal-factory.log"),
-    plist: path.join(home, "Library", "LaunchAgents", `${SERVICE_LABEL}.plist`),
+    log: path.join(home, "Library", "Logs", `sandcastle-factory-${repository}.log`),
+    plist: path.join(home, "Library", "LaunchAgents", `${label}.plist`),
   };
 }
 
@@ -114,7 +133,7 @@ export function launchAgentPlist(paths: ServicePaths, searchPath: string): strin
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  ${string(SERVICE_LABEL)}
+  ${string(paths.label)}
   <key>ProgramArguments</key>
   <array>
     ${string("/usr/bin/env")}
@@ -174,12 +193,12 @@ export interface InstallOptions {
   platform: string;
   /** Runs `git`, `npm` and `launchctl`. */
   runner: Runner;
+  /** The repository's URL. The factory's checkout is cloned from it, and every service name comes from it. */
+  origin: string;
 }
 
 /** The fields install needs beyond {@link InstallOptions}. */
 export interface InstallServiceOptions extends InstallOptions {
-  /** The repository URL to clone the factory's checkout from. */
-  origin: string;
   /** The installer's `PATH`. */
   searchPath: string;
 }
@@ -190,8 +209,8 @@ function requireMacOs(platform: string) {
   }
 }
 
-const isLoaded = (options: InstallOptions) =>
-  options.runner("launchctl", ["print", `gui/${options.uid}/${SERVICE_LABEL}`]).status === 0;
+const isLoaded = (options: InstallOptions, paths: ServicePaths) =>
+  options.runner("launchctl", ["print", `gui/${options.uid}/${paths.label}`]).status === 0;
 
 /**
  * Makes the factory's clone if it is missing, installs its dependencies,
@@ -202,7 +221,7 @@ const isLoaded = (options: InstallOptions) =>
 export function installService(options: InstallServiceOptions): string[] {
   requireMacOs(options.platform);
   const { runner } = options;
-  const paths = servicePaths(options.home);
+  const paths = servicePaths(options.home, repoName(options.origin));
   const done: string[] = [];
 
   if (existsSync(paths.clone)) {
@@ -223,11 +242,11 @@ export function installService(options: InstallServiceOptions): string[] {
   writeFileSync(paths.plist, launchAgentPlist(paths, servicePath(options.searchPath)));
   done.push(`Wrote ${paths.plist}.`);
 
-  if (isLoaded(options)) {
-    must(runner("launchctl", ["bootout", `gui/${options.uid}/${SERVICE_LABEL}`]), "Stopping the running factory service");
+  if (isLoaded(options, paths)) {
+    must(runner("launchctl", ["bootout", `gui/${options.uid}/${paths.label}`]), "Stopping the running factory service");
   }
   must(runner("launchctl", ["bootstrap", `gui/${options.uid}`, paths.plist]), "Loading the factory service");
-  done.push(`Loaded ${SERVICE_LABEL}. It logs to ${paths.log}.`);
+  done.push(`Loaded ${paths.label}. It logs to ${paths.log}.`);
   return done;
 }
 
@@ -239,15 +258,15 @@ export function installService(options: InstallServiceOptions): string[] {
  */
 export function uninstallService(options: InstallOptions): string[] {
   requireMacOs(options.platform);
-  const paths = servicePaths(options.home);
-  const loaded = isLoaded(options);
+  const paths = servicePaths(options.home, repoName(options.origin));
+  const loaded = isLoaded(options, paths);
   if (!loaded && !existsSync(paths.plist)) {
-    throw new Error(`The factory service is not installed: launchd has no ${SERVICE_LABEL} and ${paths.plist} does not exist.`);
+    throw new Error(`The factory service is not installed: launchd has no ${paths.label} and ${paths.plist} does not exist.`);
   }
   const done: string[] = [];
   if (loaded) {
-    must(options.runner("launchctl", ["bootout", `gui/${options.uid}/${SERVICE_LABEL}`]), "Stopping the factory service");
-    done.push(`Stopped ${SERVICE_LABEL}.`);
+    must(options.runner("launchctl", ["bootout", `gui/${options.uid}/${paths.label}`]), "Stopping the factory service");
+    done.push(`Stopped ${paths.label}.`);
   }
   rmSync(paths.plist, { force: true });
   done.push(`Removed ${paths.plist}. The clone at ${paths.clone} and the log at ${paths.log} stay.`);
