@@ -15,7 +15,9 @@ The owner wants the pieces separate: Sandcastle runs agents in sandboxes, ptal r
 - Each repository keeps only what is its own in `.sandcastle/`: the implement, review and split prompts, the craft guide, its agents' logins in `.env`, and a `factory.json` for anything the defaults get wrong, such as its checks or the paths that need a second reviewer.
 - The factory reviews every pull request through ptal: it starts a ptal review, runs the reviewers ptal asks for, and merges only when `ptal eligibility check` says `eligible`. When ptal waits on a person, the factory alerts the owner, as it does now for taste.
 - **BREAKING** for the owner's Mac: ptal loses `.sandcastle/` code, `scripts/review/`, the factory's npm scripts and their tests. Its service is replaced by the factory's.
-- The factory depends on ptal from npm, so the move waits until the owner releases ptal. The owner decides when that is.
+- Every agent run records castlewatch's events beside its Sandcastle log, so `castlewatch` shows exact tool calls, failures and totals.
+- The factory serves its own repository: factory issues go to `scalvert/factory`, and the factory implements and merges them like any other.
+- The factory depends on ptal and castlewatch from npm, so the move waits until the owner releases both. The owner decides when that is.
 
 ## Capabilities
 

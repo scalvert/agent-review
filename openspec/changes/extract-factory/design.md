@@ -4,7 +4,7 @@
 
 The factory today is `.sandcastle/` in ptal plus `scripts/review/agents.ts`. The parts that are about ptal are few: `reviewers.ts` lists ptal's paths that get a second reviewer (`schema/`, `src/cli/`, `test/__snapshots__/`, `.sandcastle/`), `scripts/review/agents.ts` imports `defaultFamily` from ptal's source, and the prompts and `craft.md` describe ptal. The checks it runs (`typecheck`, `lint`, `format:check`, `test`) are npm scripts it looks up by name, so they already work for any npm repository.
 
-The owner chose these points: the project is `scalvert/factory`, public and not on npm; one service serves many repositories; a repository registers with `factory add <checkout>`; a repository's settings go in a config file; reviews go through ptal; the factory depends on ptal from npm, so the move waits for a ptal release; and the move happens in one step, not in phases.
+The owner chose these points: the project is `scalvert/factory`, public and not on npm; it records castlewatch events for every run and serves its own repository; one service serves many repositories; a repository registers with `factory add <checkout>`; a repository's settings go in a config file; reviews go through ptal; the factory depends on ptal from npm, so the move waits for a ptal release; and the move happens in one step, not in phases.
 
 ## Goals / Non-Goals
 
@@ -56,15 +56,19 @@ The factory depends on ptal through a version range from npm, so nothing moves u
 
 The history moves with `git filter-repo` on a copy of ptal, keeping only `.sandcastle/`, `scripts/review/` and the factory tests, so `git log` in the new repository shows how each file came to be. ptal's own history is not rewritten.
 
+### Every agent run records castlewatch events
+
+The factory passes `withEvents` from `castlewatch/sandcastle` as the `logging` option of each Sandcastle run: implement, fix, rebase, split and each review step. Sandcastle still writes its run log, and castlewatch adds an events file beside it, so `castlewatch` shows exact tool calls, failures with exit codes, and session totals for every run instead of inferring them from the log. The factory depends on castlewatch from npm like ptal, so its first castlewatch release is also needed before the move.
+
+### The factory serves its own repository
+
+`factory add` takes the factory's own checkout like any other, so the owner files factory issues in `scalvert/factory` and the factory implements, reviews and merges them. The service's rollback to the last good version is what makes this safe: a factory change that fails its first pass is undone, and the owner is alerted. The runtime clone the service runs from and the served clone in `.factory/factory` are separate, so working on an issue never changes the code that is running.
+
 ## Risks / Trade-offs
 
 - [Waiting for a ptal release stalls the move] → The factory keeps running from ptal until then, and its issues keep landing there. Changes made to `.sandcastle/` in the meantime move with the history.
 - [A broken ptal review step stops every repository at once] → The service's rollback covers a factory version that fails its first pass. A review that ptal refuses ends as `needs-human` on that pull request with ptal's reason, and the queue moves on.
 - [ptal escalates more often than today's reviewers block] → Every escalation is an alert. If they become noise, the fix is in the repository's `ptal.json`, not in the factory.
+- [The factory changes its own code] → Only a merged change on main reaches the runtime clone, and a version that fails its first pass rolls back. A change that runs but works badly, such as one that skips a check, is caught only by review, so changes to the factory's own merge and review steps get a second reviewer through its `factory.json`.
 - [The factory reviews ptal with ptal] → A ptal change could break its own review. The factory pins a ptal version range and moves only when the owner releases a new one, so a broken main in ptal never reviews anything.
 - [The public repository could leak private details] → The list of served repositories lives in the untracked state file, and the repository holds no repository names, paths or credentials.
-
-## Open Questions
-
-- Should castlewatch's event logging come with the factory by default, so `castlewatch` shows every run exactly?
-- Does the factory serve itself from the first day, or only after it has run ptal's issues for a while?

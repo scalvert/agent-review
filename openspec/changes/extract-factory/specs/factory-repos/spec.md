@@ -47,3 +47,21 @@ A repository MAY have `.sandcastle/factory.json`. Without it, the factory SHALL 
 
 - **WHEN** a served repository has no `factory.json`
 - **THEN** the factory uses the defaults
+
+### Requirement: The factory serves its own repository
+
+The factory SHALL serve `scalvert/factory` like any other repository, from a served clone separate from the clone the service runs.
+
+#### Scenario: A factory issue lands
+
+- **WHEN** the factory merges a change to its own repository
+- **THEN** the service moves to it only after the pass ends, and goes back to the last good version if the new one fails its first pass
+
+### Requirement: Every agent run records castlewatch events
+
+Each Sandcastle run the factory starts SHALL use castlewatch's `withEvents` logging, so an events file sits beside the run's log.
+
+#### Scenario: The owner watches a run
+
+- **WHEN** the owner runs `castlewatch` in a served clone during a run
+- **THEN** it prints the run's tool calls and failures from the events file
