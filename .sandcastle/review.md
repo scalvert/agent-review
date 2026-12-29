@@ -30,6 +30,10 @@ cannot edit files or commit, and you must not try.
 - Does it break one of the craft rules above, or a rule in AGENTS.md, or do
   work the issue did not ask for?
 - Does it change `.sandcastle/` when the issue is not labeled `factory`?
+- Do the pull request's title, {{PR_TITLE}}, and every commit message in
+  `git log origin/{{BASE_BRANCH}}..HEAD` follow the "Commits" craft rule? Each
+  one must be a conventional commit. Report each one that breaks the rule as a
+  finding, because it stops the merge.
 
 Report only problems that should stop the merge. A craft rule broken counts as
 one; a preference that no rule backs does not. Check each finding against the
