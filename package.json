@@ -57,6 +57,7 @@
     "test:watch": "vitest",
     "sandcastle": "tsx .sandcastle/main.ts",
     "factory": "tsx .sandcastle/factory.ts",
+    "factory:login": "tsx .sandcastle/login.ts",
     "factory:install": "tsx .sandcastle/install.ts install",
     "factory:uninstall": "tsx .sandcastle/install.ts uninstall",
     "factory:service": "tsx .sandcastle/supervise.ts",

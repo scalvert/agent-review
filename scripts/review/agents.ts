@@ -11,9 +11,10 @@ import { defaultFamily } from '../../src/index.ts';
  *
  * Each agent carries the `provider/model` ID the harness records and the
  * family derived from it the way `docs/workflow.md` describes: the provider
- * segment of the ID. Both run read-only. They may read files and run
- * read-only commands such as `git` and `grep`. They may not edit files, push,
- * run `gh` or publish.
+ * segment of the ID. Neither may edit files, push, run `gh` or publish.
+ * Claude Code is held to that by its permissions. Codex runs in Sandcastle's
+ * seatbelt, which holds no credentials, and a run that changes the worktree
+ * fails.
  */
 export interface ReviewAgent {
   /**
@@ -29,7 +30,7 @@ export interface ReviewAgent {
    */
   readonly family: string;
   /**
-  Builds the Sandcastle agent provider that runs the agent read-only.
+  Builds the Sandcastle agent provider.
    */
   readonly provider: () => AgentProvider;
 }
@@ -88,9 +89,9 @@ export const READ_ONLY_COMMANDS = [
 ] as const;
 
 /**
- * What a reviewer must never do. Claude Code denies these outright; Codex's
- * read-only sandbox refuses every write and all network access, which covers
- * them.
+ * What a reviewer must never do. Claude Code denies these outright. Codex
+ * has no such list: seatbelt holds no credentials for a push or `gh`, and the
+ * review fails when the worktree changed.
  */
 export const DENIED_TOOLS = [
   'Edit',
@@ -135,50 +136,20 @@ export function readOnlyClaudeCode(model: string = CLAUDE_MODEL): AgentProvider 
 }
 
 /**
-The flag Sandcastle gives Codex by default, which turns its sandbox off.
- */
-export const CODEX_BYPASS_FLAG = '--dangerously-bypass-approvals-and-sandbox';
-/**
-The flags that replace it: Codex's own read-only sandbox, never asking.
- */
-export const CODEX_READ_ONLY_FLAGS = `--sandbox read-only -c 'approval_policy="never"'`;
-
-/**
- * Makes a Codex provider read-only. Sandcastle runs Codex with its sandbox
- * bypassed and has no option for a read-only one, so this swaps the bypass
- * flag in the print command for Codex's read-only sandbox, under which a
- * command may read but not write files or reach the network. It refuses to
- * build a command when the bypass flag is missing, rather than run Codex with
- * whatever sandbox a newer Sandcastle chose.
- * @param base The Codex provider from Sandcastle's `codex()`.
- * @returns The same provider, with a read-only print command.
- */
-export function makeCodexReadOnly(base: AgentProvider): AgentProvider {
-  return {
-    ...base,
-    buildPrintCommand(options) {
-      const printCommand = base.buildPrintCommand(options);
-      const parts = printCommand.command.split(` ${CODEX_BYPASS_FLAG}`);
-      if (parts.length !== 2) {
-        throw new Error(
-          `Expected the Codex command to carry ${CODEX_BYPASS_FLAG} once, so it could be made read-only. Refusing to run it.`
-        );
-      }
-      return { ...printCommand, command: parts.join(` ${CODEX_READ_ONLY_FLAGS}`) };
-    },
-  };
-}
-
-/**
- * Codex, read-only by its own sandbox. Sandcastle's session capture looks for
- * the session under the sandbox's `~/.codex`, and a review runs Codex with its
- * own `CODEX_HOME` (see `withCodexLogin`), so capture is off. A review is
- * never resumed.
+ * Codex for a review. It must run only through `runInSeatbelt`, never on the
+ * host. Codex's own sandbox cannot start inside Sandcastle's seatbelt, since
+ * macOS refuses a second sandbox inside the first, and with it on Codex could
+ * not run `git` to read the change. So Codex runs with its sandbox off, as
+ * Sandcastle starts it, and seatbelt is the boundary: the agent can read the
+ * worktree and its own home, and holds no GitHub token. The review fails when
+ * the worktree changed during the run. Sandcastle's session capture looks for
+ * the session under the sandbox's `~/.codex`, and the run has its own
+ * `CODEX_HOME`, so capture is off. A review is never resumed.
  * @param model The Codex model, as Codex names it.
  * @returns The Sandcastle agent provider.
  */
-export function readOnlyCodex(model: string = codexModel()): AgentProvider {
-  return makeCodexReadOnly(codex(model, { captureSessions: false }));
+export function seatbeltCodex(model: string = codexModel()): AgentProvider {
+  return codex(model, { captureSessions: false });
 }
 
 /**
@@ -204,6 +175,6 @@ export function reviewAgents(): ReviewAgent[] {
   const model = codexModel();
   return [
     defineAgent('claude-code', `anthropic/${CLAUDE_MODEL}`, () => readOnlyClaudeCode()),
-    defineAgent('codex', `openai/${model}`, () => readOnlyCodex(model)),
+    defineAgent('codex', `openai/${model}`, () => seatbeltCodex(model)),
   ];
 }

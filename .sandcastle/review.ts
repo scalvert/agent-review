@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
-import { runInSeatbelt } from "../scripts/review/codex-login.ts";
+import { runInSeatbelt } from "./logins.ts";
 import { reviewPullRequest } from "./reviewers.ts";
+import { reviewWorktreePath, worktreeState } from "./worktree-state.ts";
 
 /**
  * Reviews one pull request with agents that can read and run checks but
@@ -95,6 +96,7 @@ process.exit(
     },
     {
       run: (options) => runInSeatbelt(options),
+      worktreeState: (branch) => worktreeState(reviewWorktreePath(process.cwd(), branch)),
       comment: (body) => gh(["pr", "comment", String(prNumber), "--body-file", "-"], body),
       writeFindings: (findings) => {
         mkdirSync(".sandcastle/reviews", { recursive: true });
