@@ -1,6 +1,5 @@
-import { run } from '@ai-hero/sandcastle';
-import { seatbelt } from '@ai-hero/sandcastle/sandboxes/seatbelt';
 import { reviewAgents } from './agents.js';
+import { runInSeatbelt } from './codex-login.js';
 
 /**
  * Sends one trivial prompt to each review agent and prints its reply.
@@ -18,10 +17,9 @@ for (const agent of reviewAgents()) {
   const label = `${agent.name} (${agent.model}, family ${agent.family})`;
   const replies: string[] = [];
   try {
-    const result = await run({
+    const result = await runInSeatbelt({
       name: `review-smoke-${agent.name}`,
       agent: agent.provider(),
-      sandbox: seatbelt(),
       prompt: PROMPT,
       maxIterations: 1,
       logging: {

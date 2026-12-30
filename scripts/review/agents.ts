@@ -170,12 +170,15 @@ export function makeCodexReadOnly(base: AgentProvider): AgentProvider {
 }
 
 /**
- * Codex, read-only by its own sandbox.
+ * Codex, read-only by its own sandbox. Sandcastle's session capture looks for
+ * the session under the sandbox's `~/.codex`, and a review runs Codex with its
+ * own `CODEX_HOME` (see `withCodexLogin`), so capture is off. A review is
+ * never resumed.
  * @param model The Codex model, as Codex names it.
  * @returns The Sandcastle agent provider.
  */
 export function readOnlyCodex(model: string = codexModel()): AgentProvider {
-  return makeCodexReadOnly(codex(model));
+  return makeCodexReadOnly(codex(model, { captureSessions: false }));
 }
 
 /**
