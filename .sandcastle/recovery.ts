@@ -29,7 +29,9 @@ export type AttemptResult =
    */
   | { outcome: "conflicted"; reason: string; summary: string; files: string[] }
   /** Something only a person can fix, such as the reviewer not running, so retrying would fail the same way. */
-  | { outcome: "stopped"; reason: string };
+  | { outcome: "stopped"; reason: string }
+  /** The implementer asked the owner a question, and its pull request waits as a draft for the answer. */
+  | { outcome: "needs-taste"; question: string };
 
 /** The steps {@link buildWithRecovery} takes, each injected so tests can fake it. */
 export interface RecoverySteps {
@@ -53,6 +55,7 @@ export interface RecoverySteps {
 /** How the factory left an issue. */
 export type BuildOutcome =
   | { outcome: "merged" | "waiting" | "needs-human" }
+  | { outcome: "needs-taste"; question: string }
   | { outcome: "split"; pieces: number[] };
 
 /**
@@ -95,7 +98,8 @@ export function attemptSummary(attempt: number, failure: { reason: string; summa
  * is not split again, so the pieces cannot multiply without a person. Nor is
  * one whose pull request conflicted with main beyond the implementer's
  * repair, because smaller pieces would meet the same change on main; a person
- * gets it, with the conflicting files named.
+ * gets it, with the conflicting files named. A question for the owner ends
+ * the build at once, because only the owner's answer moves it on.
  * @param issue The issue's number and body.
  * @param steps Runs the attempts, discards branches, splits and labels.
  * @returns How the issue was left.
@@ -108,6 +112,7 @@ export async function buildWithRecovery(issue: { number: number; body: string },
     if (attempt > 1) steps.discard();
     const result = await steps.attempt(summaries.at(-1));
     if (result.outcome === "merged" || result.outcome === "waiting") return { outcome: result.outcome };
+    if (result.outcome === "needs-taste") return result;
     if (result.outcome === "stopped") {
       steps.needsHuman(result.reason);
       return { outcome: "needs-human" };
