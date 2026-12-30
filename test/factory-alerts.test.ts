@@ -9,10 +9,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   CHANNELS,
+  DELIVERED_ALERTS_KEPT,
   ensureStatusIssue,
   githubStatus,
+  leaveForNextPass,
   macNotification,
+  needsHumanAlert,
   passSummary,
+  queueEmpty,
   releaseAlert,
   releaseReadiness,
   sendAlert,
@@ -31,12 +35,15 @@ import type { CommandResult } from '../.sandcastle/service.ts';
 import {
   COMPLETE_SIGNAL,
   draftBody,
+  draftStep,
   handoff,
-  hasQuestion,
+  labeledQuestion,
   NEEDS_HUMAN,
   NEEDS_TASTE,
   parseQuestion,
   QUESTION_SIGNAL,
+  questionIn,
+  recordLabeled,
   triage,
   withoutQuestion,
   type RunEnd,
@@ -288,8 +295,8 @@ test('a draft puts the question at the top, and the answer removes it again', ()
 
   assert.ok(draft.indexOf('Should the flag be called --strict?') < draft.indexOf('Closes #12'));
   assert.match(draft, /labeled #12 `needs-taste`/);
-  assert.ok(hasQuestion(draft));
-  assert.ok(!hasQuestion(body));
+  assert.equal(questionIn(draft), 'Should the flag be called --strict?');
+  assert.equal(questionIn(body), undefined);
   assert.equal(withoutQuestion(draft), body);
 
   const asked = draftBody(12, 'Or --exact?', draft);
@@ -337,6 +344,36 @@ test('the next issue in the queue is built while a draft waits for the owner', (
   ]);
   assert.deepEqual(triage({ ...issue(17), author: { login: 'someone' } }, context), {
     step: 'skip',
+  });
+});
+
+test('a draft counts as answered only after the factory labeled its issue for that question', () => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'factory-taste-'));
+  const file = path.join(directory, 'taste.json');
+  const draft = {
+    isDraft: true,
+    body: draftBody(12, 'Should the flag be called --strict?', 'Closes #12'),
+  };
+
+  // A pass that stopped after main.ts opened the draft never labeled #12.
+  assert.deepEqual(draftStep(draft, labeledQuestion(file, 12)), {
+    step: 'ask',
+    question: 'Should the flag be called --strict?',
+  });
+
+  recordLabeled(file, 12, 'Should the flag be called --strict?');
+  assert.deepEqual(draftStep(draft, labeledQuestion(file, 12)), { step: 'answered' });
+
+  const asked = { isDraft: true, body: draftBody(12, 'Or --exact?', draft.body) };
+  assert.deepEqual(draftStep(asked, labeledQuestion(file, 12)), {
+    step: 'ask',
+    question: 'Or --exact?',
+  });
+
+  recordLabeled(file, 12, undefined);
+  assert.equal(labeledQuestion(file, 12), undefined);
+  assert.deepEqual(draftStep({ isDraft: false, body: 'Closes #12' }, undefined), {
+    step: 'review',
   });
 });
 
@@ -403,6 +440,34 @@ test('with no milestone open, an empty queue and user-facing changes make a rele
   );
 });
 
+test('a flake filed too late in a pass keeps the queue from counting as empty', () => {
+  const status = startPass(new Date('2026-12-29T10:00:00Z'));
+  status.needsTaste.push(12);
+  status.needsHuman.push(13);
+  assert.equal(queueEmpty(status), true);
+
+  leaveForNextPass(status, [40]);
+
+  assert.equal(queueEmpty(status), false);
+  assert.deepEqual(status.waiting, ['#40 waits for the next pass']);
+  assert.equal(
+    releaseReadiness({
+      milestones: [],
+      queueEmpty: queueEmpty(status),
+      userFacing: ['src/cli/run.ts'],
+      lastTag: 'v0.4.0',
+    }),
+    undefined
+  );
+});
+
+test('an issue labeled needs-human alerts the owner, and a Dependabot pull request does not', () => {
+  const raised = new Date('2026-12-29T10:00:00Z');
+
+  assert.match(needsHumanAlert(12, 'issue', raised)?.message ?? '', /#12 needs a person/);
+  assert.equal(needsHumanAlert(30, 'pull request', raised), undefined);
+});
+
 test('user-facing changes are the source, the published files and the manifest fields users get', () => {
   assert.deepEqual(
     userFacingChanges(
@@ -448,6 +513,20 @@ test('the release alert fires once for a given main commit, not on every pass', 
   sendAlert(file, releaseAlert('bbbb2222', reason), channels);
   assert.equal(sent.notification.length, 2);
   assert.match(sent.notification[1] ?? '', /A release is ready at bbbb222/);
+});
+
+test('the release alert stays sent for its commit after more alerts than the outbox keeps', () => {
+  const file = outboxFile();
+  const { sent, channels } = recordingChannels();
+  const reason = 'the queue is empty, and main has 1 user-facing change since v0.4.0.';
+
+  sendAlert(file, releaseAlert('aaaa1111', reason), channels);
+  for (let index = 0; index <= DELIVERED_ALERTS_KEPT; index++) {
+    sendAlert(file, { key: `taste #${index}`, message: `#${index} needs your taste.` }, channels);
+  }
+
+  assert.equal(sendAlert(file, releaseAlert('aaaa1111', reason), channels), false);
+  assert.equal(sent.notification.filter((message) => message.startsWith('A release')).length, 1);
 });
 
 test('an alert goes out as a macOS notification and a status issue comment that mentions the owner', () => {

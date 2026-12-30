@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { STATUS_LABEL } from "./alerts.ts";
 import { blockers } from "./recovery.ts";
 
@@ -106,12 +107,68 @@ export function withoutQuestion(body: string): string {
 }
 
 /**
- * Whether a pull request's body holds a question from the factory.
+ * The factory's question in a pull request's body, as {@link draftBody} wrote it.
  * @param body The pull request's body.
- * @returns True when it does.
+ * @returns The question, or undefined when the body holds none.
  */
-export function hasQuestion(body: string): boolean {
-  return withoutQuestion(body) !== body.trim();
+export function questionIn(body: string): string | undefined {
+  const start = body.indexOf(QUESTION_START);
+  const end = body.indexOf(QUESTION_END);
+  if (start === -1 || end < start) return undefined;
+  const block = body.slice(start + QUESTION_START.length, end);
+  const question = /## A question for the owner\n([\s\S]*?)\n\nThe factory opened this pull request as a draft/.exec(block)?.[1];
+  return (question ?? block).trim() || undefined;
+}
+
+/** Where the factory records, for each issue, the question it labeled `needs-taste` for, relative to the clone. */
+export const LABELED_FILE = ".sandcastle/taste.json";
+
+/**
+ * The question the factory labeled an issue `needs-taste` for.
+ * @param file The record.
+ * @param issue The issue.
+ * @returns The question, or undefined when the factory labeled the issue for none.
+ */
+export function labeledQuestion(file: string, issue: number): string | undefined {
+  if (!existsSync(file)) return undefined;
+  return (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>)[String(issue)];
+}
+
+/**
+ * Records the question the factory labeled an issue `needs-taste` for, or,
+ * with no question, forgets it once the owner has answered.
+ * @param file The record.
+ * @param issue The issue.
+ * @param question The question, or undefined to forget the issue's.
+ */
+export function recordLabeled(file: string, issue: number, question: string | undefined): void {
+  const record = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
+  if (question === undefined) delete record[String(issue)];
+  else record[String(issue)] = question;
+  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/** What the factory does with an issue's open pull request before it reviews it. */
+export type DraftStep =
+  | { step: "review" }
+  | { step: "answered" }
+  | { step: "ask"; question: string };
+
+/**
+ * Decides whether a draft's question is answered. An issue the queue builds
+ * has no `needs-taste` label, but that proves an answer only when the factory
+ * labeled the issue for this question first, and the owner then took the
+ * label off. A factory that stopped after `main.ts` opened the draft, and
+ * before it labeled the issue, leaves a draft whose question nobody has seen,
+ * so the question goes to the owner again.
+ * @param pullRequest Whether the pull request is a draft, and its body.
+ * @param labeledFor The question the factory labeled the issue for, if any.
+ * @returns `review` for a pull request with no question, `answered` when the owner answered it, and `ask` when the owner has not seen it.
+ */
+export function draftStep(pullRequest: { isDraft: boolean; body: string }, labeledFor: string | undefined): DraftStep {
+  const question = questionIn(pullRequest.body);
+  if (!pullRequest.isDraft || question === undefined) return { step: "review" };
+  return labeledFor === question ? { step: "answered" } : { step: "ask", question };
 }
 
 /**

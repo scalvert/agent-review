@@ -20,8 +20,11 @@ export const STATUS_LABEL = "factory-status";
 /** Where the factory keeps the alerts it raised and which channels delivered each, relative to the clone. */
 export const OUTBOX_FILE = ".sandcastle/alerts.json";
 
-/** How many fully delivered alerts the outbox keeps, so a release alert is not raised twice for one commit. */
+/** How many fully delivered alerts the outbox keeps, beyond the newest release alert, which it always keeps. */
 export const DELIVERED_ALERTS_KEPT = 50;
+
+/** How a release alert's key starts. The rest of the key is main's commit. */
+export const RELEASE_KEY_PREFIX = "release ";
 
 /** The two ways an alert reaches the owner. */
 export type Channel = "notification" | "comment";
@@ -61,7 +64,9 @@ export function raiseAlert(outbox: OutboxEntry[], alert: Alert): { outbox: Outbo
  * yet. A channel that fails, or throws, is tried again on the next call, and
  * the other channel's delivery stands, so the owner never gets the same
  * notification or comment twice. Delivered alerts beyond the newest
- * {@link DELIVERED_ALERTS_KEPT} are dropped.
+ * {@link DELIVERED_ALERTS_KEPT} are dropped, except the newest release alert:
+ * main can stay on one commit through many other alerts, and that alert's key
+ * is what stops the release alert from firing again for the commit.
  * @param outbox The alerts raised so far.
  * @param channels Sends an alert on each channel, and returns whether it arrived.
  * @returns The outbox with what was delivered.
@@ -83,6 +88,8 @@ export function deliverAlerts(outbox: OutboxEntry[], channels: Record<Channel, (
   });
   const done = (entry: OutboxEntry) => CHANNELS.every((channel) => entry.delivered.includes(channel));
   const keep = new Set(updated.filter(done).slice(-DELIVERED_ALERTS_KEPT));
+  const lastRelease = updated.filter((entry) => entry.key.startsWith(RELEASE_KEY_PREFIX)).at(-1);
+  if (lastRelease) keep.add(lastRelease);
   return updated.filter((entry) => !done(entry) || keep.has(entry));
 }
 
@@ -101,6 +108,27 @@ export function sendAlert(file: string, alert: Alert | undefined, channels: Reco
   if (outbox.every((entry) => CHANNELS.every((channel) => entry.delivered.includes(channel)))) return raised;
   writeFileSync(file, `${JSON.stringify(deliverAlerts(outbox, channels), null, 2)}\n`);
   return raised;
+}
+
+/**
+ * The alert for an issue or pull request the factory labels `needs-human`, if
+ * it gets one. An issue gets one, because the factory labels an issue only
+ * once its retry and split have failed, or when its host stops it from running
+ * the issue at all, and the factory cannot build that issue again without a
+ * person. A Dependabot pull request gets none: an update that adds a runtime
+ * dependency, or that the agent could not get through, is routine, the
+ * factory goes on with the rest of its work, and the status issue lists it.
+ * @param number The issue's or pull request's number.
+ * @param kind Whether it is an issue or a pull request.
+ * @param raised When the factory labeled it.
+ * @returns The alert, or undefined when the status issue is enough.
+ */
+export function needsHumanAlert(number: number, kind: "issue" | "pull request", raised: Date): Alert | undefined {
+  if (kind === "pull request") return undefined;
+  return {
+    key: `needs-human #${number} ${raised.toISOString()}`,
+    message: `#${number} needs a person: the factory stopped on this issue, and its last comment says why.`,
+  };
 }
 
 /**
@@ -145,6 +173,29 @@ export interface PassStatus {
  */
 export function startPass(started: Date): PassStatus {
   return { started: started.toISOString(), merged: [], split: [], waiting: [], needsTaste: [], needsHuman: [] };
+}
+
+/**
+ * Records issues filed too late in a pass for it to take, such as a flake
+ * filed during a Dependabot pull request's checks, as waiting for the next
+ * pass. They then show on the status issue, and they keep the queue from
+ * counting as empty.
+ * @param status The pass.
+ * @param issues The issues' numbers.
+ */
+export function leaveForNextPass(status: PassStatus, issues: number[]): void {
+  status.waiting.push(...issues.map((number) => `#${number} waits for the next pass`));
+}
+
+/**
+ * Whether a pass left the queue empty: nothing waits, either on another issue
+ * or for the next pass. An issue that waits for the owner's taste or a person
+ * does not count, because the factory cannot take it.
+ * @param status The pass, once it has taken every issue it could.
+ * @returns True when the queue is empty.
+ */
+export function queueEmpty(status: PassStatus): boolean {
+  return status.waiting.length === 0;
 }
 
 const numbers = (list: number[]) => (list.length > 0 ? list.map((number) => `#${number}`).join(", ") : "none");
@@ -364,7 +415,7 @@ export function releaseReadiness(state: {
  */
 export function releaseAlert(mainCommit: string, reason: string): Alert {
   return {
-    key: `release ${mainCommit}`,
+    key: `${RELEASE_KEY_PREFIX}${mainCommit}`,
     message: `A release is ready at ${mainCommit.slice(0, 7)}: ${reason} The factory does not release; that is yours to run.`,
   };
 }

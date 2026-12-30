@@ -18,9 +18,12 @@ import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import {
   ensureStatusIssue,
   githubStatus,
+  leaveForNextPass,
   macNotification,
+  needsHumanAlert,
   OUTBOX_FILE,
   passSummary,
+  queueEmpty,
   releaseAlert,
   releaseReadiness,
   sendAlert,
@@ -34,7 +37,19 @@ import {
 } from "./alerts.ts";
 import { buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
 import { commandRunner, keepAwake } from "./service.ts";
-import { hasQuestion, NEEDS_HUMAN, NEEDS_TASTE, TASTE_EXIT, tasteAlert, triage, withoutQuestion } from "./taste.ts";
+import {
+  draftStep,
+  LABELED_FILE,
+  labeledQuestion,
+  NEEDS_HUMAN,
+  NEEDS_TASTE,
+  questionIn,
+  recordLabeled,
+  TASTE_EXIT,
+  tasteAlert,
+  triage,
+  withoutQuestion,
+} from "./taste.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -196,10 +211,8 @@ function needsHuman(issue: number, reason: string, kind: "issue" | "pull request
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
   gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this ${kind}: ${reason}`);
-  alert({
-    key: `needs-human #${issue} ${new Date().toISOString()}`,
-    message: `#${issue} needs a person: the factory stopped on this ${kind}, and its last comment says why.`,
-  });
+  const raised = needsHumanAlert(issue, kind, new Date());
+  if (raised) alert(raised);
 }
 
 function openPullRequest(branch: string): PullRequest | undefined {
@@ -488,7 +501,11 @@ function merge(pr: PullRequest): AttemptResult {
  */
 async function attempt(issue: Issue, branch: string, previousAttempt: string | undefined): Promise<AttemptResult> {
   const failed = failure(`.sandcastle/logs/summary-issue-${issue.number}.md`);
-  const asked = () => askedOwner(`issue-${issue.number}`);
+  // The draft's body holds the question exactly as `draftStep` reads it on a later pass.
+  const asked = (): AttemptResult => {
+    const question = questionIn(openPullRequest(branch)?.body ?? "");
+    return question ? { outcome: "needs-taste", question } : askedOwner(`issue-${issue.number}`);
+  };
 
   let pr = openPullRequest(branch);
   if (!pr) {
@@ -512,10 +529,15 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
     return { outcome: "waiting" };
   }
-  // The issue reached this point without its `needs-taste` label, so the owner
-  // answered in its text, and the review checks the draft against that answer.
-  if (pr.isDraft && hasQuestion(pr.body)) {
+  const draft = draftStep(pr, labeledQuestion(LABELED_FILE, issue.number));
+  if (draft.step === "ask") {
+    console.log(`#${pr.number} asks the owner a question the factory has not labeled #${issue.number} for yet; labeling it now.`);
+    return { outcome: "needs-taste", question: draft.question };
+  }
+  // The owner answered in the issue's text, and the review checks the draft against that answer.
+  if (draft.step === "answered") {
     gh(["pr", "edit", String(pr.number), "--body", withoutQuestion(pr.body)]);
+    recordLabeled(LABELED_FILE, issue.number, undefined);
     console.log(`The owner answered the question on #${pr.number}; reviewing it against #${issue.number} as it reads now.`);
   }
 
@@ -789,6 +811,8 @@ async function pass() {
       stuck.push(issue.number);
     } else if (result.outcome === "needs-taste") {
       gh(["issue", "edit", String(issue.number), "--add-label", NEEDS_TASTE]);
+      // Only once the label is on can its removal mean the owner answered.
+      recordLabeled(LABELED_FILE, issue.number, result.question);
       status.needsTaste.push(issue.number);
       alert(tasteAlert(issue.number, result.question, new Date()));
     } else {
@@ -846,14 +870,13 @@ async function pass() {
     }
     // A flake filed during a Dependabot pull request's checks waits for the next
     // pass, which puts it first.
-    filedFlakes.length = 0;
+    leaveForNextPass(status, filedFlakes.splice(0));
   }
 
   // A release is ready only once the queue is empty, and a run limited to
-  // named issues does not know whether it is. Nothing waiting means the pass
-  // took every issue it could; what is left waits for the owner.
+  // named issues does not know whether it is.
   if (only.length === 0) {
-    const release = releaseState(waiting.length === 0);
+    const release = releaseState(queueEmpty(status));
     status.release = release.reason;
     if (release.reason) alert(releaseAlert(release.commit, release.reason));
   }
