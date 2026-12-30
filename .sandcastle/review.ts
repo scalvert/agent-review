@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { run } from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
+import { runInSeatbelt } from "../scripts/review/codex-login.ts";
 import { reviewPullRequest } from "./reviewers.ts";
 
 /**
@@ -95,7 +94,7 @@ process.exit(
       changedFiles,
     },
     {
-      run: (options) => run({ ...options, sandbox: seatbelt() }),
+      run: (options) => runInSeatbelt(options),
       comment: (body) => gh(["pr", "comment", String(prNumber), "--body-file", "-"], body),
       writeFindings: (findings) => {
         mkdirSync(".sandcastle/reviews", { recursive: true });
