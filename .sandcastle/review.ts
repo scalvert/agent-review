@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
-import { runInSeatbelt } from "../scripts/review/codex-login.ts";
+import { runInSeatbelt } from "./logins.ts";
 import { reviewPullRequest } from "./reviewers.ts";
 import { reviewWorktreePath, worktreeState } from "./worktree-state.ts";
 

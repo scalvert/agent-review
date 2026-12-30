@@ -2,8 +2,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { run, claudeCode } from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { claudeCode } from "@ai-hero/sandcastle";
+import { runInSeatbelt } from "./logins.ts";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 
 /**
@@ -177,7 +177,7 @@ if ([task.body, task.title, feedback, previousAttempt].some((text) => text.inclu
 }
 
 const messages: string[] = [];
-const result = await run({
+const result = await runInSeatbelt({
   name: task.subject,
   // The agent runs headless, so any command outside the allow list is refused
   // and cannot be approved. The deny list enforces the AGENTS.md "Never" rules.
@@ -190,7 +190,6 @@ const result = await run({
       },
     },
   }),
-  sandbox: seatbelt(),
   // A new branch starts from the base on GitHub explicitly: left to Sandcastle,
   // it started from the main checkout's HEAD, which may be stale.
   branchStrategy: {

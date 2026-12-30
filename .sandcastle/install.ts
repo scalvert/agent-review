@@ -1,6 +1,7 @@
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { factoryLogins, LOGIN_COMMAND, missingLogins } from "./logins.ts";
 import { commandRunner, defaultServiceRoot, installService, repoName, uninstallService } from "./service.ts";
 
 /**
@@ -11,6 +12,7 @@ import { commandRunner, defaultServiceRoot, installService, repoName, uninstallS
  *   npm run factory:uninstall                  stop the service and remove the plist
  *
  * The owner runs these on the host, because installing a service is their call.
+ * Install needs the agents' logins, so `npm run factory:login` comes first.
  */
 const { positionals, values } = parseArgs({ allowPositionals: true, options: { dir: { type: "string" } } });
 const action = positionals[0];
@@ -30,10 +32,16 @@ try {
   // The main checkout, not a linked worktree, so the default clone sits beside the repository itself.
   const checkout = path.dirname(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], "The installer must run inside a git checkout."));
   const root = values.dir ? path.resolve(values.dir) : defaultServiceRoot(checkout, repoName(origin));
+  if (action === "install") {
+    const missing = missingLogins(factoryLogins(repoName(origin)));
+    if (missing.length > 0) {
+      throw new Error(`The factory has no ${missing.join(" or ")} login. Run \`${LOGIN_COMMAND}\`, then \`npm run factory:install\` again.`);
+    }
+  }
   const machine = { home: homedir(), uid: process.getuid?.() ?? 0, platform: process.platform, runner: commandRunner, origin, root };
   const done =
     action === "install"
-      ? installService({ ...machine, searchPath: process.env.PATH ?? "", checkout, user: userInfo().username })
+      ? installService({ ...machine, searchPath: process.env.PATH ?? "", user: userInfo().username })
       : uninstallService(machine);
   for (const line of done) console.log(line);
 } catch (error) {

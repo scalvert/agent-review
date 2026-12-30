@@ -4,15 +4,7 @@
 // uses a temporary home directory.
 import { test, vi } from 'vitest';
 import assert from 'node:assert/strict';
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
@@ -68,18 +60,16 @@ function recorder(answer: (line: string, options: RunOptions | undefined) => Com
 const ORIGIN = 'https://example.com/owner/widget.git';
 const REPOSITORY = 'widget';
 const LABEL = 'dev.sandcastle.factory.widget';
-const ENV_FILE = path.join('.sandcastle', '.env');
 
 /**
- * A temporary machine: a home, a checkout of the repository with its
- * .sandcastle/.env, and the default place for the factory beside it.
+ * A temporary machine: a home, a checkout of the repository, and the default
+ * place for the factory beside it.
  * @returns The directories, and the service's paths for that place.
  */
 function machine() {
   const directory = home();
   const checkout = path.join(directory, 'work', REPOSITORY);
-  mkdirSync(path.join(checkout, '.sandcastle'), { recursive: true });
-  writeFileSync(path.join(checkout, ENV_FILE), 'TOKEN=secret\n');
+  mkdirSync(checkout, { recursive: true });
   const root = defaultServiceRoot(checkout, REPOSITORY);
   return { home: directory, checkout, root, paths: servicePaths(directory, REPOSITORY, root) };
 }
@@ -118,7 +108,6 @@ const install = (
     runner,
     origin: ORIGIN,
     root: setup.root,
-    checkout: setup.checkout,
     searchPath,
     user: 'someone',
   });
@@ -209,7 +198,7 @@ test('a program is found on the first PATH directory that has it', () => {
   assert.equal(findOnPath('gh', `${directory}/a:${directory}/b`), undefined);
 });
 
-test('install clones, copies .env, checks git and gh as the service, then loads it', () => {
+test('install clones, checks git and gh as the service, then loads it', () => {
   const setup = machine();
   const { paths } = setup;
   const fake = recorder(installAnswers(paths.clone));
@@ -231,8 +220,6 @@ test('install clones, copies .env, checks git and gh as the service, then loads 
     LOGNAME: 'someone',
     PATH: '/usr/bin',
   });
-  assert.equal(readFileSync(path.join(paths.clone, ENV_FILE), 'utf8'), 'TOKEN=secret\n');
-  assert.equal(statSync(path.join(paths.clone, ENV_FILE)).mode & 0o777, 0o600);
   assert.ok(
     done.includes(
       `The factory in ${paths.clone} commits as factory@example.com and uses GitHub as owner.`
@@ -303,27 +290,6 @@ test('install stops before loading when gh cannot reach the repository as the se
   assert.ok(fake.lines().every((line) => !line.startsWith('launchctl bootstrap')));
 });
 
-test('install keeps a clone that already has .env and refuses when neither place has one', () => {
-  const setup = machine();
-  const { paths } = setup;
-  mkdirSync(path.join(paths.clone, '.sandcastle'), { recursive: true });
-  writeFileSync(path.join(paths.clone, ENV_FILE), 'TOKEN=clone\n');
-  const fake = recorder(
-    installAnswers(paths.clone, (line) =>
-      line.endsWith('remote get-url origin') ? ok(ORIGIN) : undefined
-    )
-  );
-  install(setup, fake.runner);
-  assert.equal(readFileSync(path.join(paths.clone, ENV_FILE), 'utf8'), 'TOKEN=clone\n');
-
-  const bare = machine();
-  rmSync(path.join(bare.checkout, ENV_FILE));
-  assert.throws(
-    () => install(bare, recorder(installAnswers(bare.paths.clone)).runner),
-    /log in with \.sandcastle\/\.env, and neither .* nor .* has one/
-  );
-});
-
 test('install replaces a loaded service and keeps an existing clone of the same repository', () => {
   const setup = machine();
   const { paths } = setup;
@@ -371,7 +337,6 @@ test('install refuses to run off macOS', () => {
         runner: fake.runner,
         origin: ORIGIN,
         root: '/r',
-        checkout: '/c',
         searchPath: '/usr/bin',
         user: 'someone',
       }),

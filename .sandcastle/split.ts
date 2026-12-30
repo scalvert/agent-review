@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { run, claudeCode, Output } from "@ai-hero/sandcastle";
-import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
+import { claudeCode, Output } from "@ai-hero/sandcastle";
+import { runInSeatbelt } from "./logins.ts";
 import { fileSplit, parseSplit, splitFrom } from "./recovery.ts";
 
 /**
@@ -55,7 +55,7 @@ if ([issue.title, issue.body, attempts].some((text) => text.includes("!`"))) {
 const branch = `split-issue-${issueNumber}`;
 let answer = "";
 try {
-  const result = await run({
+  const result = await runInSeatbelt({
     name: branch,
     // Read-only by permissions: in the default mode a headless agent is refused
     // anything not allowed here, and edits are never allowed.
@@ -68,7 +68,6 @@ try {
         },
       },
     }),
-    sandbox: seatbelt(),
     branchStrategy: { type: "branch", branch, baseBranch: "origin/main" },
     promptFile: "./.sandcastle/split.md",
     promptArgs: {

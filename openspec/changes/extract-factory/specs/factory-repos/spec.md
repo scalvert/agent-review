@@ -13,7 +13,7 @@ The factory SHALL serve the repositories the owner adds with `factory add <check
 #### Scenario: The owner adds a checkout
 
 - **WHEN** the owner runs `factory add ~/workspace/personal/ptal`
-- **THEN** the factory clones the checkout's `origin` into `.factory/ptal` in the checkout's parent directory, copies its `.sandcastle/.env`, checks git and gh in the clone the way the service runs, and adds it to the list
+- **THEN** the factory clones the checkout's `origin` into `.factory/ptal` in the checkout's parent directory, checks that the factory's agents have logins, checks git and gh in the clone the way the service runs, and adds it to the list
 
 #### Scenario: The checkout cannot be served
 

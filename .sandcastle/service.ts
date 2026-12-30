@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 /**
@@ -246,8 +246,6 @@ export interface InstallOptions {
 export interface InstallServiceOptions extends InstallOptions {
   /** The installer's `PATH`. */
   searchPath: string;
-  /** The top of the checkout the installer ran from, which holds the `.sandcastle/.env` to copy. */
-  checkout: string;
   /** The installer's user name, which launchd also gives the service. */
   user: string;
 }
@@ -282,8 +280,7 @@ function checkService(options: InstallServiceOptions, paths: ServicePaths, run: 
 }
 
 /**
- * Makes the factory's clone if it is missing, copies the checkout's
- * `.sandcastle/.env` into it, installs its dependencies, checks that git and
+ * Makes the factory's clone if it is missing, installs its dependencies, checks that git and
  * gh work the way the service will run them, then writes the LaunchAgent and
  * loads it, replacing a loaded copy.
  * @param options The machine and the repository to install from.
@@ -305,17 +302,6 @@ export function installService(options: InstallServiceOptions): string[] {
     mkdirSync(paths.root, { recursive: true });
     must(runner("git", ["clone", "--quiet", options.origin, paths.clone]), `Cloning ${options.origin}`);
     done.push(`Cloned ${options.origin} to ${paths.clone}.`);
-  }
-
-  const environmentFile = path.join(".sandcastle", ".env");
-  if (existsSync(path.join(paths.clone, environmentFile))) {
-    done.push(`Kept the clone's ${environmentFile}.`);
-  } else if (existsSync(path.join(options.checkout, environmentFile))) {
-    copyFileSync(path.join(options.checkout, environmentFile), path.join(paths.clone, environmentFile));
-    chmodSync(path.join(paths.clone, environmentFile), 0o600);
-    done.push(`Copied ${environmentFile} from ${options.checkout}.`);
-  } else {
-    throw new Error(`The factory's agents log in with ${environmentFile}, and neither ${paths.clone} nor ${options.checkout} has one. Create it in either, then run \`npm run factory:install\` again.`);
   }
 
   const searchPath = servicePath(options.searchPath);

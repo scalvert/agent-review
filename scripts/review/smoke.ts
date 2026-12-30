@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { reviewAgents } from './agents.js';
-import { runInSeatbelt } from './codex-login.js';
+import { runInSeatbelt } from '../../.sandcastle/logins.ts';
 
 /**
  * Has each review agent run one command in the sandbox and report its output.

@@ -25,6 +25,7 @@
 | `npm run format:check`      | Checks formatting with Prettier. `npm run format` rewrites.       |
 | `npm run test:all`          | Lint, typecheck, build, test and the package smoke test.          |
 | `npm run factory`           | Runs the factory over the owner's open issues. Host only.         |
+| `npm run factory:login`     | Signs the factory's agents in and checks them. Host only.         |
 | `npm run factory:install`   | Installs the factory as a login service on the Mac. Host only.    |
 | `npm run factory:uninstall` | Stops the factory service and removes its LaunchAgent. Host only. |
 | `npm run sandcastle`        | Implements one issue in a sandbox and opens its PR. Host only.    |
