@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { ALERTS_VARIABLE, type Alert } from "./status.ts";
 
 /**
  * The factory as a macOS login service. `install.ts` and `supervise.ts` are
@@ -18,7 +19,7 @@ export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
  * supervisor loads them once, so it exits after a good pass of a version that
  * changed them, and launchd starts it again on the new code.
  */
-export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts"];
+export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts", ".sandcastle/status.ts"];
 
 /** What a command printed and how it exited. */
 export interface CommandResult {
@@ -36,6 +37,10 @@ export interface RunOptions {
   inherit?: boolean;
   /** The command's whole environment, in place of this process's. */
   env?: Record<string, string>;
+  /** Variables to add to the command's environment. */
+  addedEnvironment?: Record<string, string>;
+  /** Text to write to the command's standard input, when its output is captured. */
+  input?: string;
 }
 
 /** Runs a command to completion. The real one wraps `spawnSync`; tests pass a fake. */
@@ -53,6 +58,8 @@ export const commandRunner: Runner = (command, commandArguments, options = {}) =
     encoding: "utf8",
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(options.env ? { env: options.env } : {}),
+    ...(options.addedEnvironment ? { env: { ...(options.env ?? process.env), ...options.addedEnvironment } } : {}),
+    ...(options.input === undefined ? {} : { input: options.input }),
     stdio: options.inherit ? "inherit" : "pipe",
   });
   return {
@@ -218,7 +225,14 @@ export function servicePath(searchPath: string): string {
     .join(":");
 }
 
-function must(result: CommandResult, action: string): string {
+/**
+ * The output of a command that must succeed.
+ * @param result How the command exited and what it printed.
+ * @param action What the command was for, to name in the error.
+ * @returns What it printed, trimmed.
+ * @throws When the command exited with a status other than 0.
+ */
+export function must(result: CommandResult, action: string): string {
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout).trim();
     throw new Error(`${action} failed with status ${result.status}${detail ? `: ${detail}` : "."}`);
@@ -408,8 +422,12 @@ export interface SuperviseOptions {
   paths: ServicePaths;
   /** Runs `git`, `npm` and the factory. */
   runner: Runner;
-  /** Tells the owner something went wrong that the service worked around. */
-  alert: (message: string) => void;
+  /**
+   * Sends the alerts open after a pass, through `sendAlerts` in `status.ts`
+   * outside tests. It is called after every pass with every open alert, and
+   * it skips one already sent, so an alert that failed to go out is retried.
+   */
+  alert: (alerts: Alert[]) => void;
   /** Writes a line to the service's log. */
   log: (message: string) => void;
 }
@@ -422,18 +440,51 @@ export interface SuperviseOptions {
  * remembers the failed commit and alerts the owner. Otherwise, when main
  * changed `.sandcastle/`, the service records the commit it ran as the last
  * good version and checks out main for the next pass.
+ *
+ * After each pass it hands every open alert to `options.alert`, which skips
+ * the ones already sent. The alert for a failed version stays open while the
+ * service runs the version it fell back to, so a notification or comment that
+ * failed goes out on a later pass.
  * @param options The paths, runner, alert and log.
  * @returns "reload" when the supervisor's own files changed and it should
  *   exit for launchd to start the new code, otherwise "continue".
  */
 export function supervisePass(options: SuperviseOptions): "continue" | "reload" {
+  const next = runPass(options);
+  const head = must(options.runner("git", ["rev-parse", "HEAD"], { cwd: options.paths.clone }), "Reading the factory's commit");
+  options.alert(openAlerts(options.paths, head));
+  return next;
+}
+
+/**
+ * The alerts the service's state holds open: one while the service runs the
+ * last good version because a newer one failed its first pass, keyed by the
+ * failed commit.
+ */
+function openAlerts(paths: ServicePaths, head: string): Alert[] {
+  const bad = readCommit(paths.bad);
+  const good = readCommit(paths.good);
+  if (!bad || !good || head !== good || readCommit(paths.trial)) return [];
+  return [
+    {
+      key: `factory-failed-first-pass:${bad}`,
+      message: `The factory at ${short(bad)} failed its first pass. The service went back to ${short(good)}, the last good version, and stays there until main changes .sandcastle/ again.`,
+    },
+  ];
+}
+
+function runPass(options: SuperviseOptions): "continue" | "reload" {
   const { paths, runner, log } = options;
   const inClone = { cwd: paths.clone };
   const git = (gitArguments: string[], action: string) => must(runner("git", gitArguments, inClone), action);
 
   const current = git(["rev-parse", "HEAD"], "Reading the factory's commit");
   const fallback = readCommit(paths.trial);
-  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, inherit: true }).status;
+  const status = runner("npx", ["tsx", FACTORY_SCRIPT], {
+    ...inClone,
+    inherit: true,
+    addedEnvironment: { [ALERTS_VARIABLE]: JSON.stringify(openAlerts(paths, current)) },
+  }).status;
 
   if (fallback) {
     if (status !== 0) {
@@ -444,9 +495,7 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
       }
       writeFileSync(paths.bad, `${current}\n`);
       rmSync(paths.trial, { force: true });
-      options.alert(
-        `The factory at ${short(current)} exited with status ${status} during its first pass. The service went back to ${short(fallback)}, the last good version, and stays there until main changes .sandcastle/ again.`,
-      );
+      log(`The factory at ${short(current)} exited with status ${status} during its first pass, so the service went back to ${short(fallback)}.`);
       return "continue";
     }
     rmSync(paths.trial, { force: true });

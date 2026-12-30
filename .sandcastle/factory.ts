@@ -16,7 +16,8 @@ import {
 } from "./dependabot.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
-import { keepAwake } from "./service.ts";
+import { commandRunner, keepAwake } from "./service.ts";
+import { ALERTS_VARIABLE, githubStatusHost, handedAlerts, reportPass } from "./status.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -65,7 +66,8 @@ import { keepAwake } from "./service.ts";
  * agent acts on an issue's text and the repository is public. An issue marked
  * as an owner task, or labeled `needs-human`, is skipped. Every pass ends with
  * a summary of what merged, what waits and what needs a person, because the
- * factory otherwise looks the same whether it is idle or stuck.
+ * factory otherwise looks the same whether it is idle or stuck. A full pass
+ * also writes the summary to the pinned "Factory status" issue (`status.ts`).
  *
  * After the issues, a full pass takes Dependabot's open pull requests, oldest
  * first, and only the newest one for each dependency (`dependabot.ts`). A patch
@@ -721,12 +723,11 @@ async function pass() {
     filedFlakes.length = 0;
   }
 
-  const list =(numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
-  console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
-  console.log(`  Merged: ${list(merged)}`);
-  console.log(`  Split: ${split.length ? split.join("; ") : "none"}`);
-  console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
-  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each one's last comment): ${list(stuck)}`);
+  console.log("");
+  reportPass(
+    { finishedAt: new Date(), merged, split, waiting, needsHuman: stuck, alerts: handedAlerts(process.env[ALERTS_VARIABLE]) },
+    { limitedToNamedIssues: only.length > 0, needsHumanLabel: NEEDS_HUMAN, host: githubStatusHost(commandRunner), log: console.log },
+  );
 }
 
 do {

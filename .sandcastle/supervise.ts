@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { commandRunner, repoName, servicePaths, supervisePass } from "./service.ts";
+import { commandRunner, repoName, servicePaths, supervisePass, type Runner } from "./service.ts";
+import { githubStatusHost, macNotifier, sendAlerts, type Alert } from "./status.ts";
 
 /**
  * The process the LaunchAgent keeps alive (`npm run factory:service`). It runs
@@ -23,16 +24,16 @@ const paths = servicePaths(homedir(), repository, path.dirname(realpathSync(proc
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
-// A macOS notification for now. The status issue (group 6 of the autonomous-factory change) adds a comment.
-const alert = (message: string) => {
-  console.error(`${stamp()} Alert for the owner: ${message}`);
-  commandRunner("osascript", [
-    "-e", "on run argv",
-    "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
-    "-e", "end run",
-    message,
-    `${repository} factory`,
-  ]);
+const inClone: Runner = (command, commandArguments, options = {}) =>
+  commandRunner(command, commandArguments, { cwd: paths.clone, ...options });
+const alert = (alerts: Alert[]) => {
+  if (alerts.length === 0) return;
+  const owner = inClone("gh", ["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
+  if (owner.status !== 0) {
+    log(`The service could not read the repository's owner, so it sends no alert until the next pass: ${owner.stderr.trim()}`);
+    return;
+  }
+  sendAlerts(alerts, { host: githubStatusHost(inClone), owner: owner.stdout.trim(), notify: macNotifier(inClone, `${repository} factory`), log });
 };
 
 if (path.basename(paths.clone) !== path.basename(process.cwd()) || !existsSync(paths.plist)) {

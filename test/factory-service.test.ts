@@ -30,6 +30,7 @@ import {
   type CommandResult,
   type RunOptions,
 } from '../.sandcastle/service.ts';
+import { ALERTS_VARIABLE, type Alert } from '../.sandcastle/status.ts';
 import {
   checksState,
   eventWaiter,
@@ -490,23 +491,33 @@ function fakeClone(options: CloneSetup) {
 /**
  * Supervisor options over a temporary home.
  * @param runner The fake runner.
- * @returns The options, and the alerts and log lines they collected.
+ * @returns The options, the alerts' messages in the order the owner would
+ *   get them, the alerts offered on each pass, and the log lines.
  */
 function supervisor(runner: ReturnType<typeof recorder>['runner']) {
   const directory = home();
   const paths = servicePaths(directory, REPOSITORY, path.join(directory, 'factory'));
   mkdirSync(paths.root, { recursive: true });
   const alerts: string[] = [];
+  const offered: Alert[][] = [];
+  const sent = new Set<string>();
   const logged: string[] = [];
   return {
     paths,
     alerts,
+    offered,
     logged,
     options: {
       paths,
       runner,
-      alert: (message: string) => {
-        alerts.push(message);
+      // Sends each key once, as the status issue's comments make the real one do.
+      alert: (open: Alert[]) => {
+        offered.push(open);
+        for (const alert of open) {
+          if (sent.has(alert.key)) continue;
+          sent.add(alert.key);
+          alerts.push(alert.message);
+        }
       },
       log: (message: string) => {
         logged.push(message);
@@ -563,10 +574,8 @@ test('a factory commit that throws at startup leads to a run on the last good ve
   supervisePass(service.options);
   assert.equal(clone.state.head, 'good1234');
   assert.equal(service.alerts.length, 1);
-  assert.match(
-    service.alerts[0] ?? '',
-    /broken9 exited with status 1 during its first pass.*went back to good123/
-  );
+  assert.match(service.alerts[0] ?? '', /broken9 failed its first pass.*went back to good123/);
+  assert.match(service.logged.join('\n'), /broken9 exited with status 1 during its first pass/);
 
   supervisePass(service.options);
   assert.deepEqual(clone.state.passes, ['good1234', 'broken99', 'good1234']);
@@ -576,6 +585,40 @@ test('a factory commit that throws at startup leads to a run on the last good ve
     'the service does not move back to the commit that failed'
   );
   assert.equal(service.alerts.length, 1);
+});
+
+test('the alert for a failed version, keyed by its commit, stays open on every pass until main moves past it, and the factory pass sees it', () => {
+  const clone = fakeClone({
+    head: 'good1234',
+    main: 'broken99',
+    changed: {
+      'good1234..broken99': ['.sandcastle/factory.ts'],
+      'good1234..fixed222': ['.sandcastle/factory.ts'],
+      'broken99..fixed222': ['.sandcastle/factory.ts'],
+    },
+    factoryStatus: { broken99: 1 },
+  });
+  const service = supervisor(clone.runner);
+  supervisePass(service.options);
+  supervisePass(service.options);
+  supervisePass(service.options);
+  const keys = service.offered.map((open) => open.map((alert) => alert.key));
+  assert.deepEqual(keys, [
+    [],
+    ['factory-failed-first-pass:broken99'],
+    ['factory-failed-first-pass:broken99'],
+  ]);
+  const handed = clone.calls
+    .filter((call) => call.command === 'npx')
+    .map((call) => JSON.parse(call.options?.addedEnvironment?.[ALERTS_VARIABLE] ?? 'null'));
+  assert.deepEqual(
+    handed.map((open: Alert[]) => open.map((alert) => alert.key)),
+    [[], [], ['factory-failed-first-pass:broken99']]
+  );
+
+  clone.state.main = 'fixed222';
+  supervisePass(service.options);
+  assert.deepEqual(service.offered.at(-1), []);
 });
 
 test('after a rollback the service stays on the last good version until main changes .sandcastle/ again', () => {
