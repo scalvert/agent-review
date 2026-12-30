@@ -33,17 +33,20 @@ import {
 import { buildWithRecovery } from '../.sandcastle/recovery.ts';
 import type { CommandResult } from '../.sandcastle/service.ts';
 import {
+  askedQuestion,
+  askOwner,
   COMPLETE_SIGNAL,
   draftBody,
   draftStep,
+  forgetQuestion,
   handoff,
-  labeledQuestion,
+  markLabeled,
   NEEDS_HUMAN,
   NEEDS_TASTE,
   parseQuestion,
   QUESTION_SIGNAL,
   questionIn,
-  recordLabeled,
+  recordQuestion,
   triage,
   withoutQuestion,
   type RunEnd,
@@ -347,34 +350,112 @@ test('the next issue in the queue is built while a draft waits for the owner', (
   });
 });
 
-test('a draft counts as answered only after the factory labeled its issue for that question', () => {
+/**
+ * A path for the record of asked questions in a new temporary directory.
+ * @returns The path, where no file exists yet.
+ */
+function askedFile() {
   const directory = mkdtempSync(path.join(tmpdir(), 'factory-taste-'));
-  const file = path.join(directory, 'taste.json');
+  return path.join(directory, 'taste.json');
+}
+
+test('a draft counts as answered only after the factory labeled its issue for that question', () => {
+  const file = askedFile();
   const draft = {
     isDraft: true,
     body: draftBody(12, 'Should the flag be called --strict?', 'Closes #12'),
   };
+  const now = new Date('2026-12-29T10:00:00Z');
 
-  // A pass that stopped after main.ts opened the draft never labeled #12.
-  assert.deepEqual(draftStep(draft, labeledQuestion(file, 12)), {
+  // A pass that stopped after main.ts opened the draft never asked about #12.
+  assert.deepEqual(draftStep(draft, askedQuestion(file, 12)), {
     step: 'ask',
     question: 'Should the flag be called --strict?',
   });
 
-  recordLabeled(file, 12, 'Should the flag be called --strict?');
-  assert.deepEqual(draftStep(draft, labeledQuestion(file, 12)), { step: 'answered' });
+  // A pass that stopped after recording the question, before the label went on.
+  recordQuestion(file, 12, 'Should the flag be called --strict?', now);
+  assert.equal(draftStep(draft, askedQuestion(file, 12)).step, 'ask');
+
+  markLabeled(file, 12);
+  assert.deepEqual(draftStep(draft, askedQuestion(file, 12)), { step: 'answered' });
 
   const asked = { isDraft: true, body: draftBody(12, 'Or --exact?', draft.body) };
-  assert.deepEqual(draftStep(asked, labeledQuestion(file, 12)), {
+  assert.deepEqual(draftStep(asked, askedQuestion(file, 12)), {
     step: 'ask',
     question: 'Or --exact?',
   });
 
-  recordLabeled(file, 12, undefined);
-  assert.equal(labeledQuestion(file, 12), undefined);
+  forgetQuestion(file, 12);
+  assert.equal(askedQuestion(file, 12), undefined);
   assert.deepEqual(draftStep({ isDraft: false, body: 'Closes #12' }, undefined), {
     step: 'review',
   });
+});
+
+test('a factory that stops right after labeling an issue needs-taste alerts once and still sees the answer', () => {
+  const file = askedFile();
+  const outbox = outboxFile();
+  const { sent, channels } = recordingChannels();
+  const question = 'Should the flag be called --strict?';
+  const draft = { isDraft: true, body: draftBody(12, question, 'Closes #12') };
+  const labels: string[] = [];
+
+  assert.throws(() =>
+    askOwner(file, 12, question, new Date('2026-12-29T10:00:00Z'), {
+      alert: (alert) => sendAlert(outbox, alert, channels),
+      label: () => {
+        labels.push(NEEDS_TASTE);
+        throw new Error('the factory stopped');
+      },
+    })
+  );
+
+  // The next pass finds the label, and the owner then takes it off.
+  const labeled = { ...issue(12, labels), body: 'Answer: yes, --strict.' };
+  assert.deepEqual(triage(labeled, { owner: 'owner', open: new Set([12]) }), {
+    step: 'needs-taste',
+  });
+  markLabeled(file, 12);
+  sendAlert(outbox, undefined, channels);
+
+  assert.deepEqual(draftStep(draft, askedQuestion(file, 12)), { step: 'answered' });
+  assert.equal(sent.notification.length, 1);
+  assert.equal(sent.comment.length, 1);
+});
+
+test('a factory that stops before labeling an issue needs-taste asks again under the same alert', () => {
+  const file = askedFile();
+  const outbox = outboxFile();
+  const { sent, channels } = recordingChannels();
+  const question = 'Should the flag be called --strict?';
+  const draft = { isDraft: true, body: draftBody(12, question, 'Closes #12') };
+  const labels: string[] = [];
+  const alert = (raised: Alert) => sendAlert(outbox, raised, channels);
+
+  assert.throws(() =>
+    askOwner(file, 12, question, new Date('2026-12-29T10:00:00Z'), {
+      alert,
+      label: () => {
+        throw new Error('gh: could not label');
+      },
+    })
+  );
+
+  // The issue has no label, so the next pass builds it and finds the draft unanswered.
+  const step = draftStep(draft, askedQuestion(file, 12));
+  assert.deepEqual(step, { step: 'ask', question });
+  askOwner(file, 12, question, new Date('2026-12-29T10:05:00Z'), {
+    alert,
+    label: () => {
+      labels.push(NEEDS_TASTE);
+    },
+  });
+
+  assert.deepEqual(labels, [NEEDS_TASTE]);
+  assert.equal(askedQuestion(file, 12)?.labeled, true);
+  assert.equal(sent.notification.length, 1);
+  assert.equal(sent.comment.length, 1);
 });
 
 test('a question for the owner ends the build without a retry or a split', async () => {
@@ -461,11 +542,14 @@ test('a flake filed too late in a pass keeps the queue from counting as empty', 
   );
 });
 
-test('an issue labeled needs-human alerts the owner, and a Dependabot pull request does not', () => {
+test('only an issue from a split that needs a person alerts the owner', () => {
   const raised = new Date('2026-12-29T10:00:00Z');
 
-  assert.match(needsHumanAlert(12, 'issue', raised)?.message ?? '', /#12 needs a person/);
-  assert.equal(needsHumanAlert(30, 'pull request', raised), undefined);
+  assert.match(
+    needsHumanAlert(14, 12, raised)?.message ?? '',
+    /#14, split from #12, needs a person/
+  );
+  assert.equal(needsHumanAlert(13, undefined, raised), undefined);
 });
 
 test('user-facing changes are the source, the published files and the manifest fields users get', () => {
@@ -551,8 +635,54 @@ test('an alert goes out as a macOS notification and a status issue comment that 
   assert.ok(notifications[0]?.includes('#12 needs your taste.'));
   assert.ok(notifications[0]?.includes('ptal factory'));
   assert.deepEqual(comments, [
-    ['gh', 'issue', 'comment', '7', '--body', '@the-owner #12 needs your taste.'],
+    [
+      'gh',
+      'issue',
+      'comment',
+      '7',
+      '--body',
+      '@the-owner #12 needs your taste.\n\n<!-- factory alert: taste #12 -->',
+    ],
   ]);
+});
+
+test('a factory that stops while sending an alert finishes it later without sending anything twice', () => {
+  const file = outboxFile();
+  const release = releaseAlert('aaaa1111', 'every issue in the milestone "v0.5" is closed.');
+  const comments: string[] = [];
+  const notifications: string[] = [];
+  const { runner } = fakeRunner((line) => {
+    if (line[0] === 'osascript') notifications.push(line.join(' '));
+    if (line.includes('list')) {
+      return { stdout: JSON.stringify([{ number: 7, title: STATUS_TITLE, isPinned: true }]) };
+    }
+    if (line[1] === 'api') return { stdout: comments.join('\n') };
+    if (line.includes('comment')) comments.push(line.at(-1) ?? '');
+    return {};
+  });
+  const channels = {
+    notification: macNotification(runner, 'ptal factory'),
+    comment: githubStatus(runner, 'the-owner').comment,
+  };
+
+  // The outbox holds the alert, and the notification it sent, before the comment goes out.
+  let savedBeforeComment: OutboxEntry[] = [];
+  sendAlert(file, release, {
+    ...channels,
+    comment: (alert) => {
+      savedBeforeComment = JSON.parse(readFileSync(file, 'utf8')) as OutboxEntry[];
+      channels.comment(alert);
+      throw new Error('the factory stopped');
+    },
+  });
+  assert.deepEqual(savedBeforeComment, [{ ...release, delivered: ['notification'] }]);
+
+  // The next pass finds the comment by its marker instead of posting it again.
+  assert.equal(sendAlert(file, release, channels), false);
+  assert.equal(notifications.length, 1);
+  assert.equal(comments.length, 1);
+  const saved = JSON.parse(readFileSync(file, 'utf8')) as OutboxEntry[];
+  assert.deepEqual(saved[0]?.delivered, ['notification', 'comment']);
 });
 
 test('a pass with no alert sends no notification and no comment', () => {

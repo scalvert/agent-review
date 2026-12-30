@@ -29,24 +29,24 @@ import {
   sendAlert,
   startPass,
   statusBody,
-  STATUS_LABEL,
   userFacingChanges,
   type Alert,
   type Milestone,
   type PassStatus,
 } from "./alerts.ts";
-import { buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
+import { buildWithRecovery, splitFrom, type AttemptResult, type BuildOutcome } from "./recovery.ts";
 import { commandRunner, keepAwake } from "./service.ts";
 import {
+  ASKED_FILE,
+  askedQuestion,
+  askOwner,
   draftStep,
-  LABELED_FILE,
-  labeledQuestion,
+  forgetQuestion,
+  markLabeled,
   NEEDS_HUMAN,
   NEEDS_TASTE,
   questionIn,
-  recordLabeled,
   TASTE_EXIT,
-  tasteAlert,
   triage,
   withoutQuestion,
 } from "./taste.ts";
@@ -119,8 +119,8 @@ import {
  * The factory reports to a pinned issue titled "Factory status", which it
  * rewrites when it starts an issue and after every pass (`alerts.ts`). It
  * alerts the owner, with a macOS notification and a comment on that issue that
- * mentions them, only for a change that needs taste, an issue it labels
- * `needs-human`, and a ready release: a milestone with every issue closed, or
+ * mentions them, only for a change that needs taste, an issue from a split
+ * that it labels `needs-human`, and a ready release: a milestone with every issue closed, or
  * an empty queue with user-facing changes on main since the last tag. The
  * release alert fires once for each main commit.
  */
@@ -207,11 +207,11 @@ function alert(raised: Alert) {
 const filedFlakes: number[] = [];
 
 // GitHub numbers pull requests as issues, so `gh issue` labels and comments on either.
-function needsHuman(issue: number, reason: string, kind: "issue" | "pull request" = "issue") {
+function needsHuman(issue: number, reason: string, kind: "issue" | "pull request" = "issue", splitFromIssue?: number) {
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
   gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this ${kind}: ${reason}`);
-  const raised = needsHumanAlert(issue, kind, new Date());
+  const raised = needsHumanAlert(issue, splitFromIssue, new Date());
   if (raised) alert(raised);
 }
 
@@ -529,7 +529,7 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
     return { outcome: "waiting" };
   }
-  const draft = draftStep(pr, labeledQuestion(LABELED_FILE, issue.number));
+  const draft = draftStep(pr, askedQuestion(ASKED_FILE, issue.number));
   if (draft.step === "ask") {
     console.log(`#${pr.number} asks the owner a question the factory has not labeled #${issue.number} for yet; labeling it now.`);
     return { outcome: "needs-taste", question: draft.question };
@@ -537,7 +537,7 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
   // The owner answered in the issue's text, and the review checks the draft against that answer.
   if (draft.step === "answered") {
     gh(["pr", "edit", String(pr.number), "--body", withoutQuestion(pr.body)]);
-    recordLabeled(LABELED_FILE, issue.number, undefined);
+    forgetQuestion(ASKED_FILE, issue.number);
     console.log(`The owner answered the question on #${pr.number}; reviewing it against #${issue.number} as it reads now.`);
   }
 
@@ -634,7 +634,7 @@ async function build(issue: Issue): Promise<BuildOutcome> {
     },
     discard: () => discardBranch(branch),
     split: async (attempts) => splitIssue(issue, attempts),
-    needsHuman: (reason) => needsHuman(issue.number, reason),
+    needsHuman: (reason) => needsHuman(issue.number, reason, "issue", splitFrom(issue.body)),
   });
 }
 
@@ -781,6 +781,8 @@ async function pass() {
     }
     // The draft waits for the owner, and the queue goes on to the next issue.
     if (step.step === "needs-taste") {
+      // A factory that stopped right after labeling the issue learns of the label here.
+      markLabeled(ASKED_FILE, issue.number);
       status.needsTaste.push(issue.number);
       continue;
     }
@@ -810,11 +812,12 @@ async function pass() {
     } else if (result.outcome === "needs-human") {
       stuck.push(issue.number);
     } else if (result.outcome === "needs-taste") {
-      gh(["issue", "edit", String(issue.number), "--add-label", NEEDS_TASTE]);
-      // Only once the label is on can its removal mean the owner answered.
-      recordLabeled(LABELED_FILE, issue.number, result.question);
-      status.needsTaste.push(issue.number);
-      alert(tasteAlert(issue.number, result.question, new Date()));
+      const number = issue.number;
+      askOwner(ASKED_FILE, number, result.question, new Date(), {
+        alert,
+        label: () => gh(["issue", "edit", String(number), "--add-label", NEEDS_TASTE]),
+      });
+      status.needsTaste.push(number);
     } else {
       waiting.push(`#${issue.number} waits on its stacked pull request`);
     }

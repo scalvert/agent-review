@@ -120,32 +120,110 @@ export function questionIn(body: string): string | undefined {
   return (question ?? block).trim() || undefined;
 }
 
-/** Where the factory records, for each issue, the question it labeled `needs-taste` for, relative to the clone. */
-export const LABELED_FILE = ".sandcastle/taste.json";
+/** Where the factory records, for each issue, the question it asked the owner, relative to the clone. */
+export const ASKED_FILE = ".sandcastle/taste.json";
+
+/** A question the factory asked the owner about an issue. */
+export interface AskedQuestion {
+  /** The question, as the draft's body holds it. */
+  question: string;
+  /** The key of the alert that carries the question to the owner. */
+  alertKey: string;
+  /** Whether the factory saw the issue's `needs-taste` label on, so that its removal means the owner answered. */
+  labeled: boolean;
+}
+
+const readAsked = (file: string) =>
+  existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, AskedQuestion>) : {};
+const writeAsked = (file: string, record: Record<string, AskedQuestion>) =>
+  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 
 /**
- * The question the factory labeled an issue `needs-taste` for.
+ * The question the factory asked the owner about an issue.
  * @param file The record.
  * @param issue The issue.
- * @returns The question, or undefined when the factory labeled the issue for none.
+ * @returns The question, or undefined when the factory asked none.
  */
-export function labeledQuestion(file: string, issue: number): string | undefined {
-  if (!existsSync(file)) return undefined;
-  return (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>)[String(issue)];
+export function askedQuestion(file: string, issue: number): AskedQuestion | undefined {
+  return readAsked(file)[String(issue)];
 }
 
 /**
- * Records the question the factory labeled an issue `needs-taste` for, or,
- * with no question, forgets it once the owner has answered.
+ * Records that the factory asks the owner a question about an issue, before
+ * it labels the issue or alerts. Asking the same question again, before the
+ * label went on, keeps the alert's key, so a factory that stopped partway
+ * through asking does not alert twice.
  * @param file The record.
  * @param issue The issue.
- * @param question The question, or undefined to forget the issue's.
+ * @param question The question.
+ * @param now When the factory asks it, which tells apart two questions on the same issue.
+ * @returns What the factory recorded.
  */
-export function recordLabeled(file: string, issue: number, question: string | undefined): void {
-  const record = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Record<string, string>) : {};
-  if (question === undefined) delete record[String(issue)];
-  else record[String(issue)] = question;
-  writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+export function recordQuestion(file: string, issue: number, question: string, now: Date): AskedQuestion {
+  const record = readAsked(file);
+  const earlier = record[String(issue)];
+  const asked =
+    earlier && !earlier.labeled && earlier.question === question
+      ? earlier
+      : { question, alertKey: `taste #${issue} ${now.toISOString()}`, labeled: false };
+  record[String(issue)] = asked;
+  writeAsked(file, record);
+  return asked;
+}
+
+/**
+ * Records that the factory saw an issue's `needs-taste` label on. The factory
+ * calls it once it labels the issue, and again on each pass that finds the
+ * label, so a factory that stopped between the two still learns of it.
+ * @param file The record.
+ * @param issue The issue.
+ */
+export function markLabeled(file: string, issue: number): void {
+  const record = readAsked(file);
+  const asked = record[String(issue)];
+  if (!asked || asked.labeled) return;
+  record[String(issue)] = { ...asked, labeled: true };
+  writeAsked(file, record);
+}
+
+/**
+ * Forgets an issue's question once the owner has answered it.
+ * @param file The record.
+ * @param issue The issue.
+ */
+export function forgetQuestion(file: string, issue: number): void {
+  const record = readAsked(file);
+  if (!(String(issue) in record)) return;
+  delete record[String(issue)];
+  writeAsked(file, record);
+}
+
+/** The steps {@link askOwner} takes on GitHub and with the owner. */
+export interface AskSteps {
+  /** Raises the alert and sends it. */
+  alert: (alert: { key: string; message: string }) => void;
+  /** Puts the `needs-taste` label on the issue. */
+  label: () => void;
+}
+
+/**
+ * Hands a question to the owner: records it, alerts, labels the issue and
+ * records the label. Each step is recorded before the next runs, so a factory
+ * that stops at any point finishes the rest on a later pass without a second
+ * alert. Stopped before the label, the issue stays in the queue, and the next
+ * pass asks the same question under the same alert key. Stopped after it, the
+ * next pass finds the label and calls {@link markLabeled}.
+ * @param file The record.
+ * @param issue The issue.
+ * @param question The implementer's question.
+ * @param now When the factory asks it.
+ * @param steps Alerts and labels.
+ */
+export function askOwner(file: string, issue: number, question: string, now: Date, steps: AskSteps): void {
+  const asked = recordQuestion(file, issue, question, now);
+  steps.alert(tasteAlert(issue, asked));
+  steps.label();
+  markLabeled(file, issue);
 }
 
 /** What the factory does with an issue's open pull request before it reviews it. */
@@ -157,18 +235,18 @@ export type DraftStep =
 /**
  * Decides whether a draft's question is answered. An issue the queue builds
  * has no `needs-taste` label, but that proves an answer only when the factory
- * labeled the issue for this question first, and the owner then took the
+ * saw the issue labeled for this question first, and the owner then took the
  * label off. A factory that stopped after `main.ts` opened the draft, and
  * before it labeled the issue, leaves a draft whose question nobody has seen,
  * so the question goes to the owner again.
  * @param pullRequest Whether the pull request is a draft, and its body.
- * @param labeledFor The question the factory labeled the issue for, if any.
+ * @param asked The question the factory asked about the issue, if any.
  * @returns `review` for a pull request with no question, `answered` when the owner answered it, and `ask` when the owner has not seen it.
  */
-export function draftStep(pullRequest: { isDraft: boolean; body: string }, labeledFor: string | undefined): DraftStep {
+export function draftStep(pullRequest: { isDraft: boolean; body: string }, asked: AskedQuestion | undefined): DraftStep {
   const question = questionIn(pullRequest.body);
   if (!pullRequest.isDraft || question === undefined) return { step: "review" };
-  return labeledFor === question ? { step: "answered" } : { step: "ask", question };
+  return asked?.labeled && asked.question === question ? { step: "answered" } : { step: "ask", question };
 }
 
 /**
@@ -196,14 +274,13 @@ export function draftBody(issue: number, question: string, body: string): string
 /**
  * The alert for a change that needs the owner's taste.
  * @param issue The issue.
- * @param question The implementer's question.
- * @param raised When the question came, which tells apart two questions on the same issue.
+ * @param asked The question, and the alert's key, as {@link recordQuestion} recorded them.
  * @returns The alert.
  */
-export function tasteAlert(issue: number, question: string, raised: Date) {
+export function tasteAlert(issue: number, asked: AskedQuestion) {
   return {
-    key: `taste #${issue} ${raised.toISOString()}`,
-    message: `#${issue} needs your taste. Its draft pull request asks: ${question}`,
+    key: asked.alertKey,
+    message: `#${issue} needs your taste. Its draft pull request asks: ${asked.question}`,
   };
 }
 

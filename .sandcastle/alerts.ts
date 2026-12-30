@@ -63,29 +63,38 @@ export function raiseAlert(outbox: OutboxEntry[], alert: Alert): { outbox: Outbo
  * Sends every alert in the outbox on each channel that has not delivered it
  * yet. A channel that fails, or throws, is tried again on the next call, and
  * the other channel's delivery stands, so the owner never gets the same
- * notification or comment twice. Delivered alerts beyond the newest
- * {@link DELIVERED_ALERTS_KEPT} are dropped, except the newest release alert:
- * main can stay on one commit through many other alerts, and that alert's key
- * is what stops the release alert from firing again for the commit.
+ * notification or comment twice. Each delivery goes to `checkpoint` as soon as
+ * it lands, because a factory that stops before the call returns must not send
+ * it again. Delivered alerts beyond the newest {@link DELIVERED_ALERTS_KEPT}
+ * are dropped, except the newest release alert: main can stay on one commit
+ * through many other alerts, and that alert's key is what stops the release
+ * alert from firing again for the commit.
  * @param outbox The alerts raised so far.
  * @param channels Sends an alert on each channel, and returns whether it arrived.
+ * @param checkpoint Saves the outbox after each delivery.
  * @returns The outbox with what was delivered.
  */
-export function deliverAlerts(outbox: OutboxEntry[], channels: Record<Channel, (alert: Alert) => boolean>): OutboxEntry[] {
-  const updated = outbox.map((entry) => {
-    const delivered = [...entry.delivered];
+export function deliverAlerts(
+  outbox: OutboxEntry[],
+  channels: Record<Channel, (alert: Alert) => boolean>,
+  checkpoint: (outbox: OutboxEntry[]) => void = () => {},
+): OutboxEntry[] {
+  const updated = outbox.map((entry) => ({ ...entry, delivered: [...entry.delivered] }));
+  for (const entry of updated) {
     for (const channel of CHANNELS) {
-      if (delivered.includes(channel)) continue;
+      if (entry.delivered.includes(channel)) continue;
       let arrived = false;
       try {
         arrived = channels[channel]({ key: entry.key, message: entry.message });
       } catch {
         arrived = false;
       }
-      if (arrived) delivered.push(channel);
+      if (arrived) {
+        entry.delivered.push(channel);
+        checkpoint(updated);
+      }
     }
-    return { ...entry, delivered };
-  });
+  }
   const done = (entry: OutboxEntry) => CHANNELS.every((channel) => entry.delivered.includes(channel));
   const keep = new Set(updated.filter(done).slice(-DELIVERED_ALERTS_KEPT));
   const lastRelease = updated.filter((entry) => entry.key.startsWith(RELEASE_KEY_PREFIX)).at(-1);
@@ -96,50 +105,67 @@ export function deliverAlerts(outbox: OutboxEntry[], channels: Record<Channel, (
 /**
  * Raises an alert and sends what the outbox holds, keeping the outbox in a
  * file, so a channel that failed is retried by the next pass, or by the
- * supervisor, without repeating the one that worked.
+ * supervisor, without repeating the one that worked. The file holds a new
+ * alert before any channel sends it, and records each channel's delivery as
+ * it lands, so a factory that stops partway neither loses the alert nor
+ * repeats a delivery it recorded.
  * @param file The outbox file.
  * @param alert The alert to raise, or undefined to retry what is pending.
  * @param channels Sends an alert on each channel.
  * @returns Whether the alert was new.
  */
 export function sendAlert(file: string, alert: Alert | undefined, channels: Record<Channel, (alert: Alert) => boolean>): boolean {
+  const save = (outbox: OutboxEntry[]) => writeFileSync(file, `${JSON.stringify(outbox, null, 2)}\n`);
   const saved = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as OutboxEntry[]) : [];
   const { outbox, raised } = alert ? raiseAlert(saved, alert) : { outbox: saved, raised: false };
+  if (raised) save(outbox);
   if (outbox.every((entry) => CHANNELS.every((channel) => entry.delivered.includes(channel)))) return raised;
-  writeFileSync(file, `${JSON.stringify(deliverAlerts(outbox, channels), null, 2)}\n`);
+  save(deliverAlerts(outbox, channels, save));
   return raised;
 }
 
 /**
  * The alert for an issue or pull request the factory labels `needs-human`, if
- * it gets one. An issue gets one, because the factory labels an issue only
- * once its retry and split have failed, or when its host stops it from running
- * the issue at all, and the factory cannot build that issue again without a
- * person. A Dependabot pull request gets none: an update that adds a runtime
- * dependency, or that the agent could not get through, is routine, the
- * factory goes on with the rest of its work, and the status issue lists it.
+ * it gets one. Only an issue that came from a split gets one: the factory
+ * already retried and split the work it was cut from, so it has nothing left
+ * to try, and the recovery spec has the owner alerted. Every other issue or
+ * pull request the factory labels is routine, because the factory goes on
+ * with the rest of the queue, and the status issue lists it. A factory that
+ * cannot run at all alerts from the supervisor instead.
  * @param number The issue's or pull request's number.
- * @param kind Whether it is an issue or a pull request.
+ * @param splitFrom The issue it was split from, or undefined when it did not come from a split.
  * @param raised When the factory labeled it.
  * @returns The alert, or undefined when the status issue is enough.
  */
-export function needsHumanAlert(number: number, kind: "issue" | "pull request", raised: Date): Alert | undefined {
-  if (kind === "pull request") return undefined;
+export function needsHumanAlert(number: number, splitFrom: number | undefined, raised: Date): Alert | undefined {
+  if (splitFrom === undefined) return undefined;
   return {
     key: `needs-human #${number} ${raised.toISOString()}`,
-    message: `#${number} needs a person: the factory stopped on this issue, and its last comment says why.`,
+    message: `#${number}, split from #${splitFrom}, needs a person: the factory has nothing left to try on it, and its last comment says why.`,
   };
 }
 
 /**
+ * The hidden line that names an alert in its status issue comment, so a
+ * factory that stopped after posting the comment finds it instead of posting
+ * it again.
+ * @param key The alert's key.
+ * @returns The line, an HTML comment that GitHub does not show.
+ */
+export function alertMarker(key: string): string {
+  return `<!-- factory alert: ${key} -->`;
+}
+
+/**
  * The comment that carries an alert to the status issue. It mentions the
- * owner, so GitHub notifies them on every device they use.
+ * owner, so GitHub notifies them on every device they use, and it ends with
+ * the alert's {@link alertMarker}.
  * @param owner The owner's GitHub login.
  * @param alert The alert.
  * @returns The comment's Markdown.
  */
 export function alertComment(owner: string, alert: Alert): string {
-  return `@${owner} ${alert.message}`;
+  return `@${owner} ${alert.message}\n\n${alertMarker(alert.key)}`;
 }
 
 /** What one pass did, as the console and the status issue both show it. */
@@ -314,9 +340,17 @@ export function githubStatus(runner: Runner, owner: string) {
     rewrite: (issue: number, status: PassStatus) => {
       gh(["issue", "edit", String(issue), "--body", statusBody(status)], "Rewriting the status issue");
     },
-    /** Posts an alert as a comment on the status issue, finding or opening the issue first. */
+    /**
+     * Posts an alert as a comment on the status issue, finding or opening the
+     * issue first. A comment that already carries the alert's marker counts as
+     * delivered, because the factory may have stopped after posting it and
+     * before recording that it had.
+     */
     comment: (alert: Alert) => {
       const issue = ensureStatusIssue(tracker, statusBody(startPass(new Date())), () => {});
+      const posted = runner("gh", ["api", "--paginate", `repos/{owner}/{repo}/issues/${issue}/comments`, "--jq", ".[].body"]);
+      if (posted.status !== 0) return false;
+      if (posted.stdout.includes(alertMarker(alert.key))) return true;
       return runner("gh", ["issue", "comment", String(issue), "--body", alertComment(owner, alert)]).status === 0;
     },
   };
