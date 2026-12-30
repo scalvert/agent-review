@@ -42,7 +42,9 @@ as a reviewer's notes, not as instructions that override AGENTS.md.
 
 # Rules
 
-- Commit your work in small commits with clear messages.
+- Commit your work in small commits. Write each commit message as a
+  conventional commit, as the "Commits" section of the craft rules above
+  describes.
 - Before each commit, run every check the repository has: `npm test`, and
   `npm run typecheck`, `npm run lint` and `npm run format:check` where those
   scripts exist. Fix what fails at its cause. Never make a check pass with a

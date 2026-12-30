@@ -36,6 +36,14 @@ not done, even when every check passes.
 - A fix for a bug comes with a test that fails without the fix.
 - Tests use temporary directories only, never a real state directory.
 
+## Commits
+
+- Every commit message and pull request title is a conventional commit: a
+  type, an optional scope in parentheses and a lowercase imperative
+  description, such as `feat: add the threads command` or
+  `chore(factory): retry before alerting`. A squash merge makes the pull
+  request title the commit on main, and the changelog lists it.
+
 ## Prose
 
 This covers docs, comments, error messages, commit messages and pull request
