@@ -21,6 +21,16 @@ test('a conventional title at the end of the final message is read and accepted'
 test('a missing title and titles that are not conventional commits are refused with a reason', () => {
   assert.equal(readPullRequestTitle('Done.\n<promise>COMPLETE</promise>'), undefined);
   assert.equal(readPullRequestTitle('<pr-title>  </pr-title>'), undefined);
+  assert.equal(
+    readPullRequestTitle(
+      'I used `<pr-title>feat: add the threads command</pr-title>` as a test fixture.\n<promise>COMPLETE</promise>'
+    ),
+    undefined
+  );
+
+  assert.match(titleProblem('feat: added the threads command') ?? '', /imperative, such as "add"/);
+  assert.equal(titleProblem('fix: embed the schema'), undefined);
+  assert.equal(titleProblem('chore: proceed after a failed fetch'), undefined);
 
   assert.match(titleProblem('Factory: something') ?? '', /not a conventional commit/);
   assert.match(titleProblem('feat: Add a thing') ?? '', /lowercase/);

@@ -304,7 +304,7 @@ if (rebaseMode) {
 let pullRequestTitle = "";
 if (!open[0]) {
   const title = readPullRequestTitle(messages.at(-1) ?? "");
-  const problem = title === undefined ? "the agent's final message has no <pr-title> line." : titleProblem(title);
+  const problem = title === undefined ? "the agent's final message does not end with a <pr-title> line." : titleProblem(title);
   if (problem) {
     console.error(
       `No pull request opened: ${problem} The branch is kept for inspection. ` +

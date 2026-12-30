@@ -23,15 +23,30 @@ export const CONVENTIONAL_TYPES = [
 /**
  * Reads the pull request title from the implementer's final message, which
  * ends with a line such as `<pr-title>feat: add the threads command</pr-title>`.
- * When the message holds more than one, the last one wins, because the
- * implementer may quote the form before it gives its own.
+ * Only the last nonblank line counts, and only when the tags hold the whole
+ * line, because the message may quote the form inline before it gives its own
+ * title, and a quoted example must not become the title.
  * @param message The implementer's final message.
- * @returns The title without its tags or surrounding space, or `undefined` when the message has none.
+ * @returns The title without its tags or surrounding space, or `undefined` when the last line is not a title line.
  */
 export function readPullRequestTitle(message: string): string | undefined {
-  const matches = [...message.matchAll(/<pr-title>(.*?)<\/pr-title>/g)];
-  const title = matches.at(-1)?.[1]?.trim();
+  const lastLine = message
+    .split("\n")
+    .map((line) => line.trim())
+    .findLast((line) => line !== "");
+  const title = /^<pr-title>(.*)<\/pr-title>$/.exec(lastLine ?? "")?.[1]?.trim();
   return title || undefined;
+}
+
+// Words that end in "ed" and are still imperative.
+const IMPERATIVE_WORDS_ENDING_IN_ED = new Set(["embed"]);
+
+// A short word such as "shed" and one ending in "eed", such as "proceed", is
+// imperative even though it ends in "ed".
+function isPastTense(word: string): boolean {
+  return (
+    word.length > 4 && word.endsWith("ed") && !word.endsWith("eed") && !IMPERATIVE_WORDS_ENDING_IN_ED.has(word)
+  );
 }
 
 const CONVENTIONAL_TITLE = new RegExp(String.raw`^(${CONVENTIONAL_TYPES.join("|")})(\([a-z0-9-]+\))?: (.+)$`);
@@ -61,6 +76,10 @@ export function titleProblem(title: string): string | undefined {
   const description = match[3] ?? "";
   if (!/^[a-z]/.test(description)) {
     return `the title "${title}" does not start its description with a lowercase word, such as "add" or "fix".`;
+  }
+  const firstWord = description.split(" ")[0] ?? "";
+  if (isPastTense(firstWord)) {
+    return `the title "${title}" starts its description with "${firstWord}". Use the imperative, such as "add" rather than "added".`;
   }
   return undefined;
 }
