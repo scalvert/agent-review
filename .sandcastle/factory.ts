@@ -15,8 +15,26 @@ import {
   type PackageFiles,
 } from "./dependabot.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
-import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
-import { keepAwake } from "./service.ts";
+import {
+  ensureStatusIssue,
+  githubStatus,
+  macNotification,
+  OUTBOX_FILE,
+  passSummary,
+  releaseAlert,
+  releaseReadiness,
+  sendAlert,
+  startPass,
+  statusBody,
+  STATUS_LABEL,
+  userFacingChanges,
+  type Alert,
+  type Milestone,
+  type PassStatus,
+} from "./alerts.ts";
+import { buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
+import { commandRunner, keepAwake } from "./service.ts";
+import { hasQuestion, NEEDS_HUMAN, NEEDS_TASTE, TASTE_EXIT, tasteAlert, triage, withoutQuestion } from "./taste.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -63,9 +81,10 @@ import { keepAwake } from "./service.ts";
  *
  * Only issues opened by the repository's owner are eligible, because the
  * agent acts on an issue's text and the repository is public. An issue marked
- * as an owner task, or labeled `needs-human`, is skipped. Every pass ends with
- * a summary of what merged, what waits and what needs a person, because the
- * factory otherwise looks the same whether it is idle or stuck.
+ * as an owner task, or labeled `needs-human` or `needs-taste`, is skipped.
+ * Every pass ends with a summary of what merged, what waits and the open
+ * alerts, because the factory otherwise looks the same whether it is idle or
+ * stuck.
  *
  * After the issues, a full pass takes Dependabot's open pull requests, oldest
  * first, and only the newest one for each dependency (`dependabot.ts`). A patch
@@ -75,13 +94,26 @@ import { keepAwake } from "./service.ts";
  * issue's pull request does. An update that adds a runtime dependency, and one
  * the agent cannot get through, is labeled `needs-human` with the reason in a
  * comment, and the factory moves on.
+ *
+ * When the implementer finds that a change needs the owner's taste, it asks a
+ * question, and `main.ts` opens the pull request as a draft with the question
+ * at its top (`taste.ts`). The factory labels the issue `needs-taste`, alerts
+ * the owner and goes on to the next issue. Once the owner answers in the
+ * issue's text and takes the label off, the draft goes through review and CI.
+ *
+ * The factory reports to a pinned issue titled "Factory status", which it
+ * rewrites when it starts an issue and after every pass (`alerts.ts`). It
+ * alerts the owner, with a macOS notification and a comment on that issue that
+ * mentions them, only for a change that needs taste, an issue it labels
+ * `needs-human`, and a ready release: a milestone with every issue closed, or
+ * an empty queue with user-facing changes on main since the last tag. The
+ * release alert fires once for each main commit.
  */
 const MAX_REVIEWS = 3;
 const MAX_CI_FIXES = 2;
 const CI_LOG_LINES = 150;
 const WATCH_INTERVAL_MS = 5 * 60_000;
 const LOCK = ".sandcastle/factory.lock";
-const NEEDS_HUMAN = "needs-human";
 
 const args = process.argv.slice(2);
 const watch = args.includes("--watch");
@@ -112,10 +144,10 @@ interface PullRequest {
   headRefOid: string;
   baseRefName: string;
   isDraft: boolean;
+  body: string;
 }
 interface DependabotPullRequest extends PullRequest {
   title: string;
-  body: string;
   labels: { name: string }[];
 }
 
@@ -139,9 +171,22 @@ const unlock = () => rmSync(LOCK, { force: true });
 process.on("exit", unlock);
 process.on("SIGINT", () => process.exit(130));
 
-const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
+const repository = JSON.parse(gh(["repo", "view", "--json", "owner,name"])) as { owner: { login: string }; name: string };
+const owner = repository.owner.login;
 gh(["label", "create", NEEDS_HUMAN, "--color", "d93f0b", "--force", "--description", "The factory could not finish this; a person decides"]);
+gh(["label", "create", NEEDS_TASTE, "--color", "5319e7", "--force", "--description", "A draft pull request waits for the owner's answer to its question"]);
 gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--description", "A check that failed and passed on a rerun of the same commit"]);
+
+const statusIssue = githubStatus(commandRunner, owner);
+const alertChannels = { notification: macNotification(commandRunner, `${repository.name} factory`), comment: statusIssue.comment };
+
+/**
+ * Raises an alert for the owner and sends it, along with any alert whose
+ * delivery failed before, as a macOS notification and a status issue comment.
+ */
+function alert(raised: Alert) {
+  if (sendAlert(OUTBOX_FILE, raised, alertChannels)) console.error(`Alert for the owner: ${raised.message}`);
+}
 
 /** Flake issues filed since the pass last looked, so it can put them first. */
 const filedFlakes: number[] = [];
@@ -151,13 +196,27 @@ function needsHuman(issue: number, reason: string, kind: "issue" | "pull request
   console.error(`#${issue}: ${reason}`);
   gh(["issue", "edit", String(issue), "--add-label", NEEDS_HUMAN]);
   gh(["issue", "comment", String(issue), "--body-file", "-"], `The factory stopped on this ${kind}: ${reason}`);
+  alert({
+    key: `needs-human #${issue} ${new Date().toISOString()}`,
+    message: `#${issue} needs a person: the factory stopped on this ${kind}, and its last comment says why.`,
+  });
 }
 
 function openPullRequest(branch: string): PullRequest | undefined {
   const prs = JSON.parse(
-    gh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,headRefName,headRefOid,baseRefName,isDraft"]),
+    gh(["pr", "list", "--head", branch, "--state", "open", "--json", "number,headRefName,headRefOid,baseRefName,isDraft,body"]),
   ) as PullRequest[];
   return prs[0];
+}
+
+/**
+ * The result of a run whose implementer asked the owner a question, which
+ * `main.ts` saved beside the run's summary.
+ * @param subject The run's subject, such as `issue-12`.
+ */
+function askedOwner(subject: string): AttemptResult {
+  const file = `.sandcastle/logs/question-${subject}.md`;
+  return { outcome: "needs-taste", question: existsSync(file) ? readFileSync(file, "utf8").trim() : "(the run saved no question; read the draft pull request)" };
 }
 
 /**
@@ -364,6 +423,7 @@ const stopped = (reason: string): AttemptResult => ({ outcome: "stopped", reason
  * rerun, the implementer gets the failing jobs' logs and the review starts
  * over, up to two times.
  * @param fix Runs the implementer on the branch with a feedback file, and returns its exit status.
+ * @param asked The result when a fix asked the owner a question instead.
  * @returns The pull request as CI last checked it, once the review approves and CI passes, or why it did not get there.
  */
 async function reviewAndCheck(
@@ -371,6 +431,7 @@ async function reviewAndCheck(
   pr: PullRequest,
   fix: (feedbackFile: string) => number | null,
   failed: Failed,
+  asked: () => AttemptResult,
 ): Promise<{ outcome: "ready"; pr: PullRequest } | AttemptResult> {
   for (let ciFix = 0; ; ciFix++) {
     const findings = { heading: "The last review's findings:", file: `.sandcastle/reviews/pr-${pr.number}.md` };
@@ -383,7 +444,9 @@ async function reviewAndCheck(
       if (review === MAX_REVIEWS) {
         return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);
       }
-      if (fix(findings.file) !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
+      const fixed = fix(findings.file);
+      if (fixed === TASTE_EXIT) return asked();
+      if (fixed !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
     }
 
     const reviewed = openPullRequest(branch);
@@ -396,7 +459,9 @@ async function reviewAndCheck(
       return failed(`CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`, ciFeedback);
     }
     console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
-    if (fix(ciFeedback.file) !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
+    const fixed = fix(ciFeedback.file);
+    if (fixed === TASTE_EXIT) return asked();
+    if (fixed !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
   }
 }
 
@@ -423,6 +488,7 @@ function merge(pr: PullRequest): AttemptResult {
  */
 async function attempt(issue: Issue, branch: string, previousAttempt: string | undefined): Promise<AttemptResult> {
   const failed = failure(`.sandcastle/logs/summary-issue-${issue.number}.md`);
+  const asked = () => askedOwner(`issue-${issue.number}`);
 
   let pr = openPullRequest(branch);
   if (!pr) {
@@ -434,7 +500,9 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
       writeFileSync(file, previousAttempt);
       previousAttemptArguments = ["--previous-attempt", file];
     }
-    if (tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", ...previousAttemptArguments]) !== 0) {
+    const implemented = tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", ...previousAttemptArguments]);
+    if (implemented === TASTE_EXIT) return asked();
+    if (implemented !== 0) {
       return failed("the implementation did not end in a pull request. See the run log under `.sandcastle/logs/`.");
     }
     pr = openPullRequest(branch);
@@ -444,14 +512,20 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     console.log(`#${issue.number} waits: its pull request #${pr.number} targets ${pr.baseRefName}, not main.`);
     return { outcome: "waiting" };
   }
+  // The issue reached this point without its `needs-taste` label, so the owner
+  // answered in its text, and the review checks the draft against that answer.
+  if (pr.isDraft && hasQuestion(pr.body)) {
+    gh(["pr", "edit", String(pr.number), "--body", withoutQuestion(pr.body)]);
+    console.log(`The owner answered the question on #${pr.number}; reviewing it against #${issue.number} as it reads now.`);
+  }
 
   const fix = (feedbackFile: string) =>
     tsx(".sandcastle/main.ts", [String(issue.number), "--branch", branch, "--base", "main", "--feedback", feedbackFile]);
-  const landing = await reviewAndCheck(branch, pr, fix, failed);
+  const landing = await reviewAndCheck(branch, pr, fix, failed, asked);
   if (landing.outcome !== "ready") return landing;
   let ready = landing.pr;
   const reviewed = async () => {
-    const result = await reviewAndCheck(branch, ready, fix, failed);
+    const result = await reviewAndCheck(branch, ready, fix, failed, asked);
     if (result.outcome !== "ready") return result;
     ready = result.pr;
     return { outcome: "ready" as const };
@@ -466,7 +540,9 @@ async function attempt(issue: Issue, branch: string, previousAttempt: string | u
     fixChecks: async () => {
       const ciFeedback = { heading: "The CI failure:", file: writeCiFeedback(ready) };
       console.log(`CI failed on #${ready.number} after its rebase onto main; giving the implementer the failed jobs' logs.`);
-      if (fix(ciFeedback.file) !== 0) return failed(`the fix for the CI failure on #${ready.number} after its rebase onto main did not land.`, ciFeedback);
+      const fixed = fix(ciFeedback.file);
+      if (fixed === TASTE_EXIT) return asked();
+      if (fixed !== 0) return failed(`the fix for the CI failure on #${ready.number} after its rebase onto main did not land.`, ciFeedback);
       return reviewed();
     },
     resolve: async (files) => {
@@ -583,7 +659,8 @@ async function updateDependency(pr: DependabotPullRequest): Promise<BuildOutcome
     if (result.outcome === "merged") console.log(`Merged Dependabot #${pr.number}.`);
     if (result.outcome === "merged" || result.outcome === "waiting") return result.outcome;
     const found = result.outcome === "failed" && result.summary ? `\n\n${result.summary}` : "";
-    needsHuman(pr.number, `${result.reason}${found}`, "pull request");
+    const reason = result.outcome === "needs-taste" ? `the agent asked the owner: ${result.question}` : result.reason;
+    needsHuman(pr.number, `${reason}${found}`, "pull request");
     return "needs-human";
   };
 
@@ -610,7 +687,7 @@ async function updateDependency(pr: DependabotPullRequest): Promise<BuildOutcome
   }
   const fixed = openPullRequest(branch);
   if (!fixed) return leave(stopped("the pull request closed during the fix."));
-  const landing = await reviewAndCheck(branch, fixed, fix, failed);
+  const landing = await reviewAndCheck(branch, fixed, fix, failed, () => askedOwner(`pr-${pr.number}`));
   if (landing.outcome !== "ready") return leave(landing);
   // The agent's fix may have added a runtime dependency that Dependabot's update did not.
   const addedByFix = runtimeAdditions(branch);
@@ -618,7 +695,46 @@ async function updateDependency(pr: DependabotPullRequest): Promise<BuildOutcome
   return leave(mergeDependabot(landing.pr));
 }
 
+/** The pass in progress, and the status issue it reports to, so a pass that throws can still report. */
+let current: { status: PassStatus; issue: number } | undefined;
+
+/** Rewrites the status issue with the pass in progress. */
+function report() {
+  if (current) statusIssue.rewrite(current.issue, current.status);
+}
+
+/**
+ * Whether a release is ready, from main and its tags on GitHub and the open
+ * milestones, fetching them first.
+ * @param queueEmpty Whether the pass left nothing in the queue.
+ * @returns Main's commit, and why a release is ready, if it is.
+ */
+function releaseState(queueEmpty: boolean): { commit: string; reason: string | undefined } {
+  git(["fetch", "--quiet", "--tags", "origin", "main"]);
+  const commit = git(["rev-parse", "origin/main"]);
+  const milestones = gh([
+    "api", "--paginate", "repos/{owner}/{repo}/milestones?state=open&per_page=100",
+    "--jq", ".[] | {title, openIssues: .open_issues, closedIssues: .closed_issues}",
+  ])
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Milestone);
+  const described = spawnSync("git", ["describe", "--tags", "--abbrev=0", "origin/main"], { encoding: "utf8" });
+  const lastTag = described.status === 0 ? described.stdout.trim() : undefined;
+  const changed = (lastTag ? git(["diff", "--name-only", lastTag, "origin/main"]) : git(["ls-tree", "-r", "--name-only", "origin/main"]))
+    .split("\n")
+    .filter(Boolean);
+  const userFacing = userFacingChanges(changed, {
+    before: lastTag ? packageFiles(lastTag).manifest : undefined,
+    after: packageFiles("origin/main").manifest,
+  });
+  return { commit, reason: releaseReadiness({ milestones, queueEmpty, userFacing, lastTag }) };
+}
+
 async function pass() {
+  current = undefined;
+  const status = startPass(new Date());
+  current = { status, issue: ensureStatusIssue(statusIssue.tracker, statusBody(status), (message) => console.error(message)) };
   const issues = queueOrder(
     JSON.parse(
       gh(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,author,labels"]),
@@ -632,22 +748,26 @@ async function pass() {
     ? only.map((n) => issues.find((i) => i.number === n)).filter((i): i is Issue => Boolean(i))
     : issues;
 
-  const merged: number[] = [];
-  const split: string[] = [];
-  const waiting: string[] = [];
-  const stuck: number[] = [];
+  const { merged, split, waiting } = status;
+  const stuck = status.needsHuman;
   for (let issue = queue.shift(); issue; issue = queue.shift()) {
-    if (issue.author.login !== owner) continue;
-    if (/\*\*Owner task|do this one by hand/i.test(issue.body)) continue;
-    if (issue.labels.some((l) => l.name === NEEDS_HUMAN)) {
+    const step = triage(issue, { owner, open });
+    if (step.step === "skip") continue;
+    if (step.step === "needs-human") {
       stuck.push(issue.number);
       continue;
     }
-    const waitsOn = blockers(issue.body, open);
-    if (waitsOn.length > 0) {
-      waiting.push(`#${issue.number} waits on ${waitsOn.map((n) => `#${n}`).join(", ")}`);
+    // The draft waits for the owner, and the queue goes on to the next issue.
+    if (step.step === "needs-taste") {
+      status.needsTaste.push(issue.number);
       continue;
     }
+    if (step.step === "waits") {
+      waiting.push(`#${issue.number} waits on ${step.on.map((n) => `#${n}`).join(", ")}`);
+      continue;
+    }
+    status.running = `#${issue.number} ${issue.title}`;
+    report();
     // The Mac stays awake through an issue's work, and may sleep between issues and passes.
     const letSleep = keepAwake(spawn, process.pid);
     let result: BuildOutcome;
@@ -655,6 +775,7 @@ async function pass() {
       result = await build(issue);
     } finally {
       letSleep();
+      status.running = undefined;
     }
     const added: number[] = [];
     if (result.outcome === "merged") {
@@ -666,6 +787,10 @@ async function pass() {
       added.push(...result.pieces);
     } else if (result.outcome === "needs-human") {
       stuck.push(issue.number);
+    } else if (result.outcome === "needs-taste") {
+      gh(["issue", "edit", String(issue.number), "--add-label", NEEDS_TASTE]);
+      status.needsTaste.push(issue.number);
+      alert(tasteAlert(issue.number, result.question, new Date()));
     } else {
       waiting.push(`#${issue.number} waits on its stacked pull request`);
     }
@@ -701,6 +826,8 @@ async function pass() {
         waiting.push(`Dependabot #${pr.number} targets ${pr.baseRefName}, not main`);
         continue;
       }
+      status.running = `Dependabot #${pr.number} ${pr.title}`;
+      report();
       const letSleep = keepAwake(spawn, process.pid);
       let outcome: BuildOutcome["outcome"];
       try {
@@ -711,6 +838,7 @@ async function pass() {
         outcome = "needs-human";
       } finally {
         letSleep();
+        status.running = undefined;
       }
       if (outcome === "merged") merged.push(pr.number);
       else if (outcome === "needs-human") stuck.push(pr.number);
@@ -721,18 +849,37 @@ async function pass() {
     filedFlakes.length = 0;
   }
 
-  const list =(numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
-  console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
-  console.log(`  Merged: ${list(merged)}`);
-  console.log(`  Split: ${split.length ? split.join("; ") : "none"}`);
-  console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
-  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each one's last comment): ${list(stuck)}`);
+  // A release is ready only once the queue is empty, and a run limited to
+  // named issues does not know whether it is. Nothing waiting means the pass
+  // took every issue it could; what is left waits for the owner.
+  if (only.length === 0) {
+    const release = releaseState(waiting.length === 0);
+    status.release = release.reason;
+    if (release.reason) alert(releaseAlert(release.commit, release.reason));
+  }
+
+  status.finished = new Date().toISOString();
+  console.log("");
+  for (const line of passSummary(status)) console.log(`  ${line}`);
+  report();
+  // A notification or comment that failed earlier is tried again on every pass.
+  sendAlert(OUTBOX_FILE, undefined, alertChannels);
 }
 
 do {
   try {
     await pass();
   } catch (error) {
+    if (current) {
+      current.status.error = (error as Error).message;
+      current.status.finished = new Date().toISOString();
+      current.status.running = undefined;
+      try {
+        report();
+      } catch {
+        // GitHub is likely what failed; the log still has the error.
+      }
+    }
     // In watch mode a failed GitHub call (a network drop, an outage) must not
     // end the factory; the next pass retries. A single run still fails loudly.
     if (!watch) throw error;

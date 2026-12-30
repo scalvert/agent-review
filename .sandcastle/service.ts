@@ -18,7 +18,7 @@ export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
  * supervisor loads them once, so it exits after a good pass of a version that
  * changed them, and launchd starts it again on the new code.
  */
-export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts"];
+export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts", ".sandcastle/alerts.ts"];
 
 /** What a command printed and how it exited. */
 export interface CommandResult {

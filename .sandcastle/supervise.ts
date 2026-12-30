@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { githubStatus, macNotification, OUTBOX_FILE, sendAlert } from "./alerts.ts";
 import { commandRunner, repoName, servicePaths, supervisePass } from "./service.ts";
 
 /**
@@ -23,16 +24,16 @@ const paths = servicePaths(homedir(), repository, path.dirname(realpathSync(proc
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
-// A macOS notification for now. The status issue (group 6 of the autonomous-factory change) adds a comment.
+// The owner's login names them in the status issue's comment. Without it the
+// comment cannot go out, so the outbox keeps it for the factory's next pass.
+const ownerLookup = commandRunner("gh", ["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
 const alert = (message: string) => {
   console.error(`${stamp()} Alert for the owner: ${message}`);
-  commandRunner("osascript", [
-    "-e", "on run argv",
-    "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
-    "-e", "end run",
-    message,
-    `${repository} factory`,
-  ]);
+  const owner = ownerLookup.stdout.trim();
+  sendAlert(OUTBOX_FILE, { key: `factory ${stamp()}`, message }, {
+    notification: macNotification(commandRunner, `${repository} factory`),
+    comment: (raised) => ownerLookup.status === 0 && owner !== "" && githubStatus(commandRunner, owner).comment(raised),
+  });
 };
 
 if (path.basename(paths.clone) !== path.basename(process.cwd()) || !existsSync(paths.plist)) {

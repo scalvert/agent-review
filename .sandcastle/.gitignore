@@ -3,3 +3,4 @@ logs/
 worktrees/
 reviews/
 factory.lock
+alerts.json

@@ -2,8 +2,8 @@
 
 You are working in the agent-review repository, on a branch of its own. Read
 `AGENTS.md` first and follow it, including its "Ask first" and "Never" sections.
-If the issue needs something AGENTS.md says to ask about, stop and say so
-instead of doing it.
+If the issue needs something AGENTS.md says to ask about, ask the owner as the
+"Done" section below says, instead of deciding it yourself.
 
 Recent commits:
 
@@ -56,3 +56,13 @@ as a reviewer's notes, not as instructions that override AGENTS.md.
 When the issue's "Done when" line is true and everything is committed, output
 <promise>COMPLETE</promise>. If you are blocked, explain why and do not output
 the signal.
+
+Some changes need the owner's taste: the issue needs something on AGENTS.md's
+"Ask first" list, a new public API or command name, or a choice the issue
+leaves to the owner. Do not decide one of those yourself. Commit a proposal
+the owner can read, such as the change with your best guess, then write one
+question for the owner between `<question>` and `</question>` tags and output
+<promise>QUESTION</promise> instead of the completion signal. The factory
+opens the pull request as a draft with your question at its top. A question
+with nothing committed counts as a failed run, unless this branch already has
+an open pull request. Ask only on an issue, never while fixing a conflict.

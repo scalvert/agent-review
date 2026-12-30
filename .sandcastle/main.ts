@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
+import { COMPLETE_SIGNAL, draftBody, handoff, parseQuestion, QUESTION_SIGNAL, TASTE_EXIT } from "./taste.ts";
 
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
@@ -21,7 +22,11 @@ import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts"
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
- * already open. The agent never pushes or opens the PR itself. Run it from a
+ * already open. When the agent instead asks the owner a question, with a
+ * proposal committed or a pull request already open, this script pushes the
+ * proposal, opens or turns the pull request into a draft with the question at
+ * its top, and exits with status 4 (`taste.ts`), so the factory labels the
+ * issue `needs-taste` and moves on. The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
  *
@@ -207,6 +212,7 @@ const result = await run({
     SANDCASTLE_RULE: task.sandcastleRule,
   },
   maxIterations: 3,
+  completionSignal: [COMPLETE_SIGNAL, QUESTION_SIGNAL],
   hooks: {
     sandbox: {
       onSandboxReady: [{ command: "npm install", timeoutMs: 300_000 }],
@@ -225,16 +231,68 @@ const result = await run({
 mkdirSync(".sandcastle/logs", { recursive: true });
 writeFileSync(`.sandcastle/logs/summary-${task.subject}.md`, messages.at(-1) ?? "");
 
+const openPullRequests = () =>
+  JSON.parse(gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "number,url,body,isDraft"])) as {
+    number: number;
+    url: string;
+    body: string;
+    isDraft: boolean;
+  }[];
+
 // A run that ran out of iterations, or made no commits, is not ready for
 // review. On a Dependabot branch the update itself is the change, so an agent
 // that checked a major update and found nothing to fix may commit nothing.
-if (result.completionSignal === undefined || (result.commits.length === 0 && !pullRequestMode)) {
-  console.error(
-    `No pull request opened: ${result.commits.length} commit(s), ` +
-      `${result.completionSignal === undefined ? "no completion signal" : "completion signaled"}. ` +
-      `Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
-  );
+const question = parseQuestion(messages.join("\n"));
+const decision = handoff({
+  mode: pullRequestMode ? "pull-request" : rebaseMode ? "rebase" : "issue",
+  signal: result.completionSignal,
+  question,
+  commits: result.commits.length,
+  pullRequestOpen: result.completionSignal === QUESTION_SIGNAL && openPullRequests().length > 0,
+});
+if (decision.action === "refuse") {
+  console.error(`No pull request opened: ${decision.reason} Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`);
   process.exit(1);
+}
+
+// The owner reads a draft before anything merges, and the factory reviews and
+// checks it once they answer, so the host's checks wait until then.
+if (decision.action === "draft") {
+  if (result.commits.length > 0) {
+    execFileSync("git", ["push", "--set-upstream", "origin", result.branch], { stdio: "inherit" });
+  }
+  const existing = openPullRequests()[0];
+  if (existing) {
+    if (!existing.isDraft) gh(["pr", "ready", String(existing.number), "--undo"]);
+    gh(["pr", "edit", String(existing.number), "--body", draftBody(issueNumber, decision.question, existing.body)]);
+    console.log(`Turned the pull request into a draft that asks the owner a question: ${existing.url}`);
+  } else {
+    const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);
+    const url = gh([
+      "pr", "create", "--draft",
+      "--base", baseBranch,
+      "--head", result.branch,
+      "--title", task.title,
+      "--body", draftBody(issueNumber, decision.question, pullRequestBody(commits)),
+    ]);
+    console.log(`Opened a draft pull request that asks the owner a question: ${url}`);
+  }
+  writeFileSync(`.sandcastle/logs/question-${task.subject}.md`, decision.question);
+  process.exit(TASTE_EXIT);
+}
+
+/**
+ * The body of a pull request the factory opens for an issue.
+ * @param commits The branch's commits, one per line.
+ * @returns The body's Markdown.
+ */
+function pullRequestBody(commits: string): string {
+  return [
+    `Closes #${issueNumber}`,
+    "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
+    `Commits:\n${commits}`,
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\n\n");
 }
 
 /**
@@ -273,9 +331,7 @@ try {
   process.exit(1);
 }
 
-const open = JSON.parse(
-  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "url"]),
-) as { url: string }[];
+const open = openPullRequests();
 
 if (pullRequestMode && !open[0]) {
   console.error(`Nothing pushed: pull request #${issueNumber} closed during the run.`);
@@ -316,12 +372,7 @@ if (open[0]) {
     "--title",
     task.title,
     "--body",
-    [
-      `Closes #${issueNumber}`,
-      "Opened by the factory after a Sandcastle run. A second agent reviews it, and the factory merges it once the review approves and CI passes.",
-      `Commits:\n${commits}`,
-      "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-    ].join("\n\n"),
+    pullRequestBody(commits),
   ]);
   console.log(`Opened pull request: ${url}`);
 }
