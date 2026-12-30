@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { hostCodexHome, withCodexLogin } from '../scripts/review/codex-login.ts';
-import { readOnlyCodex } from '../scripts/review/agents.ts';
+import {
+  DISABLED_CODEX_FEATURES,
+  codexConfig,
+  hostCodexHome,
+  withCodexLogin,
+} from '../scripts/review/codex-login.ts';
 
 /**
  * A temporary host Codex home with no login, and a directory for the run's home.
@@ -30,7 +34,7 @@ function machine() {
 }
 
 describe('withCodexLogin', () => {
-  it('gives the run a home with the login and only the model set', async () => {
+  it('gives the run a home with the login and the review config', async () => {
     const { hostHome, tmp } = machine();
     const seen = await withCodexLogin(
       'gpt-test',
@@ -50,7 +54,7 @@ describe('withCodexLogin', () => {
     expect(seen.mounts).toEqual([{ hostPath: seen.home, sandboxPath: seen.home }]);
     expect(seen.auth).toBe('{"tokens":"old"}');
     expect(seen.authMode).toBe(0o600);
-    expect(seen.config).toBe('model = "gpt-test"\n');
+    expect(seen.config).toBe(codexConfig('gpt-test'));
     expect(existsSync(seen.home)).toBe(false);
   });
 
@@ -118,8 +122,15 @@ describe('hostCodexHome', () => {
   });
 });
 
-describe('readOnlyCodex', () => {
-  it('does not capture sessions, which live in a Codex home made for the run', () => {
-    expect(readOnlyCodex('gpt-test').captureSessions).toBe(false);
+describe('codexConfig', () => {
+  it('sets the model and turns off the features that reach past the sandbox', () => {
+    const config = codexConfig('gpt-test');
+    expect(config.startsWith('model = "gpt-test"\n\n[features]\n')).toBe(true);
+    for (const feature of ['apps', 'plugins', 'browser_use', 'computer_use']) {
+      expect(config).toContain(`\n${feature} = false\n`);
+    }
+    expect(config.split('\n').filter((line) => line.endsWith(' = false'))).toHaveLength(
+      DISABLED_CODEX_FEATURES.length
+    );
   });
 });

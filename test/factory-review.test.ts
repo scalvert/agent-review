@@ -9,7 +9,9 @@ import assert from 'node:assert/strict';
 import {
   APPROVE,
   CHANGES,
+  codexReviewer,
   reviewPullRequest,
+  reviewRunOptions,
   type ReviewRequest,
   type ReviewRunOptions,
   type ReviewRunResult,
@@ -39,9 +41,11 @@ const request = (changedFiles: string[]): ReviewRequest => ({
  * Review steps whose runner plays back one verdict per reviewer, in order,
  * and records the command, run name and log path of each run.
  * @param verdicts The completion signal each reviewer ends with, or undefined for none.
+ * @param shouldEditWorktree Whether each run changes a file in the worktree.
  * @returns The steps and what they recorded.
  */
-function reviewSteps(verdicts: (string | undefined)[]) {
+function reviewSteps(verdicts: (string | undefined)[], shouldEditWorktree = false) {
+  let worktree = 'clean';
   const runs: { name: string; command: string; logPath: string }[] = [];
   const comments: string[] = [];
   const findings: string[] = [];
@@ -60,6 +64,7 @@ function reviewSteps(verdicts: (string | undefined)[]) {
         assert.equal(options.logging?.type, 'file');
         const logging = options.logging as Extract<ReviewRunOptions['logging'], { type: 'file' }>;
         runs.push({ name: options.name ?? '', command, logPath: logging.path });
+        if (shouldEditWorktree) worktree = `edited ${runs.length}`;
         const signal = verdicts.shift();
         if (signal) {
           logging.onAgentStreamEvent?.({
@@ -80,6 +85,7 @@ function reviewSteps(verdicts: (string | undefined)[]) {
       log: (line: string) => {
         log.push(line);
       },
+      worktreeState: () => worktree,
     },
   };
 }
@@ -90,7 +96,6 @@ test('a pull request outside the schema, the CLI and the factory gets one review
   assert.equal(recorded.runs.length, 1);
   assert.match(recorded.runs[0]!.command, /^codex exec /);
   assert.ok(recorded.runs[0]!.command.includes(` -m '${CODEX_MODEL}'`));
-  assert.match(recorded.runs[0]!.command, /--sandbox read-only/);
 });
 
 test('the review log and the factory log name the Codex model', async () => {
@@ -173,4 +178,22 @@ test('the findings of both reviewers reach the implementer, each under its model
 test('a second reviewer that cannot run fails the review even after an approval', async () => {
   const recorded = reviewSteps([APPROVE, undefined]);
   assert.equal(await reviewPullRequest(request(['.sandcastle/review.ts']), recorded.steps), 1);
+});
+
+test('a reviewer that changes the worktree fails the review, even when it approves', async () => {
+  const recorded = reviewSteps([APPROVE], true);
+  assert.equal(await reviewPullRequest(request(['src/core/policy.ts']), recorded.steps), 1);
+  assert.ok(
+    recorded.log.some((line) =>
+      line.includes('changed files in the issue-80 worktree, which it must never do')
+    )
+  );
+  assert.equal(recorded.comments.length, 0);
+});
+
+test('the sandbox installs with npm ci, which leaves the lockfile alone', () => {
+  const options = reviewRunOptions(request([]), codexReviewer(CODEX_MODEL), () => {});
+  assert.deepEqual(options.hooks?.sandbox?.onSandboxReady, [
+    { command: 'npm ci', timeoutMs: 300_000 },
+  ]);
 });

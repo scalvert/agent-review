@@ -1,5 +1,5 @@
 import { claudeCode, type AgentProvider, type AgentStreamEvent, type RunOptions } from "@ai-hero/sandcastle";
-import { codexModel, readOnlyCodex } from "../scripts/review/agents.ts";
+import { codexModel, seatbeltCodex } from "../scripts/review/agents.ts";
 
 /**
  * Who reviews a pull request, and how their verdicts become the review's
@@ -35,12 +35,12 @@ export interface Reviewer {
 export const CLAUDE_REVIEW_MODEL = "opus";
 
 /**
- * The reviewer every pull request gets: Codex in its read-only sandbox.
+ * The reviewer every pull request gets: Codex, in Sandcastle's seatbelt.
  * @param model The Codex model, by default the one Codex's own config sets.
  * @returns The reviewer.
  */
 export function codexReviewer(model: string = codexModel()): Reviewer {
-  return { name: "codex", model: `openai/${model}`, agent: () => readOnlyCodex(model) };
+  return { name: "codex", model: `openai/${model}`, agent: () => seatbeltCodex(model) };
 }
 
 /**
@@ -139,6 +139,12 @@ export interface ReviewRunResult {
 export interface ReviewSteps {
   /** Runs one reviewer, as Sandcastle's `run` does in a sandbox. */
   readonly run: (options: ReviewRunOptions) => Promise<ReviewRunResult>;
+  /**
+   * The state of the files in a branch's review worktree, which changes when
+   * any file there is edited, added or removed. Equal before and after a run
+   * when the reviewer left the files alone.
+   */
+  readonly worktreeState: (branch: string) => string;
   /** Posts a comment on the pull request. */
   readonly comment: (body: string) => void;
   /** Writes the findings for the implementer's next pass. */
@@ -185,7 +191,7 @@ export function reviewRunOptions(
     maxIterations: 1,
     hooks: {
       sandbox: {
-        onSandboxReady: [{ command: "npm install", timeoutMs: 300_000 }],
+        onSandboxReady: [{ command: "npm ci", timeoutMs: 300_000 }],
       },
     },
     logging: {
@@ -201,6 +207,7 @@ export function reviewRunOptions(
 async function runReviewer(request: ReviewRequest, reviewer: Reviewer, steps: ReviewSteps): Promise<Verdict> {
   const messages: string[] = [];
   steps.log(`Pull request #${request.prNumber}: reviewing with ${reviewer.name} (${reviewer.model}).`);
+  const before = steps.worktreeState(request.headRefName);
   let result: ReviewRunResult;
   try {
     result = await steps.run(reviewRunOptions(request, reviewer, (message) => messages.push(message)));
@@ -209,6 +216,13 @@ async function runReviewer(request: ReviewRequest, reviewer: Reviewer, steps: Re
   }
   if (result.commits.length > 0) {
     return { reviewer, outcome: "failed", reason: `the ${reviewer.name} reviewer committed to ${request.headRefName}, which it must never do.` };
+  }
+  if (steps.worktreeState(request.headRefName) !== before) {
+    return {
+      reviewer,
+      outcome: "failed",
+      reason: `the ${reviewer.name} reviewer changed files in the ${request.headRefName} worktree, which it must never do.`,
+    };
   }
   if (result.completionSignal === undefined) {
     return {

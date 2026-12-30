@@ -4,13 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AgentProvider } from '@ai-hero/sandcastle';
 import {
-  CODEX_BYPASS_FLAG,
   codexModel,
   reviewAgents,
   defineAgent,
-  makeCodexReadOnly,
   readOnlyClaudeCode,
-  readOnlyCodex,
+  seatbeltCodex,
 } from '../scripts/review/agents.ts';
 import { MODEL, defaultFamily } from '../src/core/workflow/kinds.ts';
 
@@ -115,29 +113,9 @@ describe("Codex's model", () => {
 });
 
 describe('Codex', () => {
-  it('runs in its read-only sandbox, never bypassing it', () => {
-    const { command } = readOnlyCodex().buildPrintCommand(PROMPT);
-    expect(command).toMatch(/^codex exec /);
-    expect(command).toContain('--sandbox read-only');
-    expect(command).toContain(`approval_policy="never"`);
-    expect(command).not.toContain(CODEX_BYPASS_FLAG);
-    expect(command).not.toContain('danger-full-access');
-  });
-
-  it('keeps the model and the rest of the command', () => {
-    const provider = makeCodexReadOnly(
-      fakeProvider(`codex exec --json ${CODEX_BYPASS_FLAG} -m 'm'`)
-    );
-    expect(provider.buildPrintCommand(PROMPT)).toEqual({
-      command: `codex exec --json --sandbox read-only -c 'approval_policy="never"' -m 'm'`,
-      stdin: 'Say hi.',
-    });
-  });
-
-  it('refuses a command without the bypass flag to replace', () => {
-    const provider = makeCodexReadOnly(
-      fakeProvider(`codex exec --json -c 'sandbox_mode="danger-full-access"'`)
-    );
-    expect(() => provider.buildPrintCommand(PROMPT)).toThrow(/Refusing to run it/);
+  it('runs with its own sandbox off, since it runs inside seatbelt', () => {
+    const provider = seatbeltCodex();
+    expect(provider.buildPrintCommand(PROMPT).command).toMatch(/^codex exec /);
+    expect(provider.captureSessions).toBe(false);
   });
 });

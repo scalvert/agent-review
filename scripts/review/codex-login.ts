@@ -49,12 +49,39 @@ export function hostCodexHome(
 }
 
 /**
+ * Codex features that reach past the sandbox: the apps and plugins of the
+ * ChatGPT account Codex logs in with, which include a GitHub connector, and
+ * the browser, computer use and image generation.
+ */
+export const DISABLED_CODEX_FEATURES = [
+  'apps',
+  'plugins',
+  'remote_plugin',
+  'browser_use',
+  'browser_use_external',
+  'in_app_browser',
+  'computer_use',
+  'image_generation',
+] as const;
+
+/**
+ * The `config.toml` of a review's Codex home: the model, and the features in
+ * {@link DISABLED_CODEX_FEATURES} turned off.
+ * @param model The model Codex runs, as Codex names it.
+ * @returns The file's text.
+ */
+export function codexConfig(model: string): string {
+  const features = DISABLED_CODEX_FEATURES.map((feature) => `${feature} = false\n`).join('');
+  return `model = ${JSON.stringify(model)}\n\n[features]\n${features}`;
+}
+
+/**
  * Runs `use` with a Codex home made for one sandboxed run, then removes it.
  *
  * The sandbox has a private home, so Codex finds no login there. Mounting the
  * host's `~/.codex` would show the agent the owner's sessions, memories and
- * settings, so the run gets a temporary home instead: a `config.toml` that
- * sets only the model, and a copy of `auth.json`. Codex may refresh its tokens
+ * settings, so the run gets a temporary home instead: the `config.toml` from
+ * {@link codexConfig}, and a copy of `auth.json`. Codex may refresh its tokens
  * during the run. A refresh can replace the refresh token, which makes the
  * host's copy stale, so a changed login is written back to the host after the
  * run, unless the host's login changed meanwhile.
@@ -80,7 +107,7 @@ export async function withCodexLogin<T>(
     const sandboxAuth = path.join(home, 'auth.json');
     copyFileSync(hostAuth, sandboxAuth);
     chmodSync(sandboxAuth, 0o600);
-    writeFileSync(path.join(home, 'config.toml'), `model = ${JSON.stringify(model)}\n`);
+    writeFileSync(path.join(home, 'config.toml'), codexConfig(model));
     try {
       return await use({
         env: { CODEX_HOME: home },
