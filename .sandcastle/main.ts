@@ -304,15 +304,15 @@ if (rebaseMode) {
 let pullRequestTitle = "";
 if (!open[0]) {
   const title = readPullRequestTitle(messages.at(-1) ?? "");
-  const problem = title === undefined ? "the agent's final message does not end with a <pr-title> line." : titleProblem(title);
-  if (problem) {
+  const problem = titleProblem(title);
+  if (problem !== undefined || title === undefined) {
     console.error(
       `No pull request opened: ${problem} The branch is kept for inspection. ` +
         `Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
     );
     process.exit(1);
   }
-  pullRequestTitle = title ?? "";
+  pullRequestTitle = title;
 }
 
 // No force, except over the head a rebase replaced: a branch that diverged

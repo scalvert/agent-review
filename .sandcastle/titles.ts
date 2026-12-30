@@ -38,15 +38,20 @@ export function readPullRequestTitle(message: string): string | undefined {
   return title || undefined;
 }
 
-// Words that end in "ed" and are still imperative.
-const IMPERATIVE_WORDS_ENDING_IN_ED = new Set(["embed"]);
+// Imperative verbs that the endings below would otherwise read as past tense.
+const IMPERATIVE_EXCEPTIONS = new Set(["embed", "shed", "shred", "wed"]);
 
-// A short word such as "shed" and one ending in "eed", such as "proceed", is
-// imperative even though it ends in "ed".
-function isPastTense(word: string): boolean {
-  return (
-    word.length > 4 && word.endsWith("ed") && !word.endsWith("eed") && !IMPERATIVE_WORDS_ENDING_IN_ED.has(word)
-  );
+// A verb ending in "ed" reads as past tense ("added"), and one ending in a
+// single "s" as the third person ("adds"). Verbs such as "proceed", "pass" and
+// "focus" end the same way and are still imperative, so the check leaves the
+// endings "eed", "ss" and "us" alone.
+function isNotImperative(word: string): boolean {
+  if (IMPERATIVE_EXCEPTIONS.has(word)) {
+    return false;
+  }
+  const pastTense = word.endsWith("ed") && !word.endsWith("eed");
+  const thirdPerson = word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us");
+  return pastTense || thirdPerson;
 }
 
 const CONVENTIONAL_TITLE = new RegExp(String.raw`^(${CONVENTIONAL_TYPES.join("|")})(\([a-z0-9-]+\))?: (.+)$`);
@@ -55,10 +60,13 @@ const CONVENTIONAL_TITLE = new RegExp(String.raw`^(${CONVENTIONAL_TYPES.join("|"
  * Checks a title against the conventional commit form in the craft rules: a
  * type, an optional scope in parentheses and a lowercase imperative
  * description after `: `, such as `chore(factory): retry before alerting`.
- * @param title The title to check.
+ * @param title The title to check, or `undefined` when the implementer gave none.
  * @returns Why the title fails, or `undefined` when it passes.
  */
-export function titleProblem(title: string): string | undefined {
+export function titleProblem(title: string | undefined): string | undefined {
+  if (title === undefined) {
+    return "the agent's final message does not end with a <pr-title> line.";
+  }
   // main.ts and the reviewer refuse to run on text that holds a shell
   // expression, so a title holding one would stop the review of its own pull
   // request.
@@ -78,8 +86,8 @@ export function titleProblem(title: string): string | undefined {
     return `the title "${title}" does not start its description with a lowercase word, such as "add" or "fix".`;
   }
   const firstWord = description.split(" ")[0] ?? "";
-  if (isPastTense(firstWord)) {
-    return `the title "${title}" starts its description with "${firstWord}". Use the imperative, such as "add" rather than "added".`;
+  if (isNotImperative(firstWord)) {
+    return `the title "${title}" starts its description with "${firstWord}". Use the imperative, such as "add" rather than "added" or "adds".`;
   }
   return undefined;
 }
