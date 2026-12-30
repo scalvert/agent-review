@@ -1,0 +1,29 @@
+// The title the factory opens a new pull request under: the implementer gives
+// it in its final message, and the factory takes it only as a conventional
+// commit.
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import { readPullRequestTitle, titleProblem } from '../.sandcastle/titles.ts';
+
+test('a conventional title at the end of the final message is read and accepted', () => {
+  const message = [
+    'The threads command lists open threads, and its tests pass.',
+    '<promise>COMPLETE</promise>',
+    '<pr-title>feat(cli): add the threads command</pr-title>',
+  ].join('\n');
+
+  const title = readPullRequestTitle(message);
+
+  assert.equal(title, 'feat(cli): add the threads command');
+  assert.equal(titleProblem('feat(cli): add the threads command'), undefined);
+});
+
+test('a missing title and titles that are not conventional commits are refused with a reason', () => {
+  assert.equal(readPullRequestTitle('Done.\n<promise>COMPLETE</promise>'), undefined);
+  assert.equal(readPullRequestTitle('<pr-title>  </pr-title>'), undefined);
+
+  assert.match(titleProblem('Factory: something') ?? '', /not a conventional commit/);
+  assert.match(titleProblem('feat: Add a thing') ?? '', /lowercase/);
+  assert.match(titleProblem('feat(factory) add a thing') ?? '', /not a conventional commit/);
+  assert.match(titleProblem('fix: run !`date` first') ?? '', /shell expression/);
+});

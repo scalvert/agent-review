@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { run, claudeCode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
+import { readPullRequestTitle, titleProblem } from "./titles.ts";
 
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
@@ -21,7 +22,9 @@ import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts"
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
- * already open. The agent never pushes or opens the PR itself. Run it from a
+ * already open. A new pull request takes the conventional title the agent ends
+ * its last message with, and a run whose title is missing or fails the check
+ * in `titles.ts` pushes nothing. The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
  *
@@ -295,6 +298,23 @@ if (rebaseMode) {
   }
 }
 
+// A new pull request takes the implementer's title, checked before the push so
+// that a bad title leaves nothing on GitHub. A pull request already open keeps
+// the title it has.
+let pullRequestTitle = "";
+if (!open[0]) {
+  const title = readPullRequestTitle(messages.at(-1) ?? "");
+  const problem = title === undefined ? "the agent's final message has no <pr-title> line." : titleProblem(title);
+  if (problem) {
+    console.error(
+      `No pull request opened: ${problem} The branch is kept for inspection. ` +
+        `Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
+    );
+    process.exit(1);
+  }
+  pullRequestTitle = title ?? "";
+}
+
 // No force, except over the head a rebase replaced: a branch that diverged
 // from its remote otherwise fails here, with git's reason.
 const lease = replacedHead ? [`--force-with-lease=${result.branch}:${replacedHead}`] : [];
@@ -314,7 +334,7 @@ if (open[0]) {
     "--head",
     result.branch,
     "--title",
-    task.title,
+    pullRequestTitle,
     "--body",
     [
       `Closes #${issueNumber}`,

@@ -58,3 +58,14 @@ as a reviewer's notes, not as instructions that override AGENTS.md.
 When the issue's "Done when" line is true and everything is committed, output
 <promise>COMPLETE</promise>. If you are blocked, explain why and do not output
 the signal.
+
+End your final message with the title of the pull request on a line of its
+own, such as:
+
+<pr-title>feat: add the threads command</pr-title>
+
+The title is a conventional commit, as the "Commits" section of the craft
+rules describes, and it describes the whole change, not its last commit. The
+factory opens the pull request under it, and refuses to open one when the line
+is missing or the title does not match that form. On a branch whose pull
+request is already open, the factory keeps the title it has.
