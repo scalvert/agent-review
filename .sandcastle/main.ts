@@ -329,7 +329,7 @@ if (!open[0]) {
   const problem = titleProblem(title);
   if (title === undefined || problem !== undefined) {
     console.error(
-      `No pull request opened: ${problem} End the final message with a conventional title such as ` +
+      `No pull request opened: ${problem} End the final message with a line that holds only a conventional title, such as ` +
         `<pr-title>feat: add the threads command</pr-title>. Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
     );
     process.exit(1);
