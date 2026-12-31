@@ -83,6 +83,35 @@ test('a description closing a different issue with a longer number still gets a 
   assert.equal(step.action === 'describe' && step.body, 'Fixes #1070\n\nCloses #107');
 });
 
+test('a closing keyword quoted in inline code or a fenced block still gets a closing line', () => {
+  const inline = runStep(
+    reviewPass(
+      finalMessage('<pr-description>', 'The template prints `Closes #107`.', '</pr-description>')
+    )
+  );
+  const fenced = runStep(
+    reviewPass(
+      finalMessage(
+        '<pr-description>',
+        'Example output:',
+        '```markdown',
+        'Closes #107',
+        '```',
+        '</pr-description>'
+      )
+    )
+  );
+
+  assert.equal(
+    inline.action === 'describe' && inline.body,
+    'The template prints `Closes #107`.\n\nCloses #107'
+  );
+  assert.equal(
+    fenced.action === 'describe' && fenced.body,
+    'Example output:\n```markdown\nCloses #107\n```\n\nCloses #107'
+  );
+});
+
 test('a run with commits and a description publishes the branch and then sets the body', () => {
   const step = runStep(
     reviewPass(finalMessage('<pr-description>', 'Clamp the idle days.', '</pr-description>'), 2)

@@ -29,6 +29,18 @@ export function readPullRequestDescription(message: string): string | undefined 
 }
 
 /**
+ * Removes fenced code blocks and inline code spans so closing keywords quoted
+ * inside code examples are not mistaken for real GitHub closing references.
+ * @param markdown The Markdown description to scrub.
+ * @returns The Markdown with code blocks and inline spans replaced by spaces.
+ */
+function stripCode(markdown: string): string {
+  return markdown
+    .replace(/(^|\n)[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|$)/g, "$1")
+    .replace(/(`+)[^`\n]*?\1/g, " ");
+}
+
+/**
  * The body the factory sets on the pull request. The reviewer reads the issue
  * through the pull request's closing references, so a description that drops
  * the closing line gets `Closes #<issue>` added at its end.
@@ -38,7 +50,7 @@ export function readPullRequestDescription(message: string): string | undefined 
  */
 export function pullRequestBody(description: string, issue: number): string {
   const closesIssue = new RegExp(String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#${issue}(?!\d)`, "i");
-  return closesIssue.test(description) ? description : `${description}\n\nCloses #${issue}`;
+  return closesIssue.test(stripCode(description)) ? description : `${description}\n\nCloses #${issue}`;
 }
 
 /** What `main.ts` does once the implementer's run ends. */

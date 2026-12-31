@@ -43,9 +43,9 @@ its description, write the whole new description in your final message, before
 the signal, between a `<pr-description>` line and a `</pr-description>` line,
 each tag alone on its line. The factory replaces the description with that text
 and adds `Closes #<issue>` when it is missing. Do not commit only to change the
-description: a run with no commits and this block is enough. A Dependabot pull
-request keeps Dependabot's description, because the factory reads the update
-from it.
+description: a run with no commits and this block is enough. Rebase runs ignore
+this block, and a Dependabot pull request keeps Dependabot's description,
+because the factory reads the update from it.
 
 {{REVIEW_FEEDBACK}}
 
