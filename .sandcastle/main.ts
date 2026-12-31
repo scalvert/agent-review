@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "@ai-hero/sandcastle";
+import { describePullRequest, runStep } from "./descriptions.ts";
 import { runInSeatbelt } from "./logins.ts";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 
@@ -21,7 +22,10 @@ import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts"
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
- * already open. The agent never pushes or opens the PR itself. Run it from a
+ * already open. When the agent ends with a `<pr-description>` block and the
+ * pull request is already open, this script replaces its description with the
+ * block, after the push or, for a run with no commits, instead of the checks
+ * and the push. The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
  *
@@ -70,8 +74,8 @@ if (
   process.exit(2);
 }
 
-const gh = (args: string[]) =>
-  execFileSync("gh", args, { encoding: "utf8" }).trim();
+const gh = (args: string[], input?: string) =>
+  execFileSync("gh", args, { encoding: "utf8", ...(input === undefined ? {} : { input }) }).trim();
 const git = (args: string[]) =>
   execFileSync("git", args, { encoding: "utf8" }).trim();
 
@@ -224,16 +228,37 @@ const result = await runInSeatbelt({
 mkdirSync(".sandcastle/logs", { recursive: true });
 writeFileSync(`.sandcastle/logs/summary-${task.subject}.md`, messages.at(-1) ?? "");
 
-// A run that ran out of iterations, or made no commits, is not ready for
-// review. On a Dependabot branch the update itself is the change, so an agent
-// that checked a major update and found nothing to fix may commit nothing.
-if (result.completionSignal === undefined || (result.commits.length === 0 && !pullRequestMode)) {
-  console.error(
-    `No pull request opened: ${result.commits.length} commit(s), ` +
-      `${result.completionSignal === undefined ? "no completion signal" : "completion signaled"}. ` +
-      `Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
-  );
+// A run that ran out of iterations, or changed neither the code nor the
+// description, is not ready for review. On a Dependabot branch the update
+// itself is the change, so an agent that checked a major update and found
+// nothing to fix may commit nothing.
+const step = runStep({
+  completionSignaled: result.completionSignal !== undefined,
+  commits: result.commits.length,
+  finalMessage: messages.at(-1) ?? "",
+  issue: issueNumber,
+  mayDescribe: !pullRequestMode && !rebaseMode,
+  mayCommitNothing: pullRequestMode,
+});
+if (step.action === "refuse") {
+  console.error(`No pull request opened: ${step.reason} Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`);
   process.exit(1);
+}
+
+const openPullRequests = () =>
+  JSON.parse(gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "url"])) as { url: string }[];
+const editBody = (url: string, body: string) => gh(["pr", "edit", url, "--body-file", "-"], body);
+
+// The branch is what the last push left, so only the description changes.
+if (step.action === "describe") {
+  const open = openPullRequests();
+  const problem = describePullRequest(open, step.body, editBody);
+  if (problem !== undefined) {
+    console.error(`Nothing changed: ${problem}`);
+    process.exit(1);
+  }
+  console.log(`Replaced the description of ${open[0]?.url}. The run made no commits, so nothing was checked or pushed.`);
+  process.exit(0);
 }
 
 /**
@@ -272,9 +297,7 @@ try {
   process.exit(1);
 }
 
-const open = JSON.parse(
-  gh(["pr", "list", "--head", result.branch, "--state", "open", "--json", "url"]),
-) as { url: string }[];
+const open = openPullRequests();
 
 if (pullRequestMode && !open[0]) {
   console.error(`Nothing pushed: pull request #${issueNumber} closed during the run.`);
@@ -303,6 +326,10 @@ execFileSync("git", ["push", ...lease, "--set-upstream", "origin", result.branch
 
 if (open[0]) {
   console.log(`Pushed to the open pull request: ${open[0].url}`);
+  if (step.body !== undefined) {
+    describePullRequest(open, step.body, editBody);
+    console.log(`Replaced the description of ${open[0].url}.`);
+  }
 } else {
   const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);
   const url = gh([

@@ -1,0 +1,178 @@
+// How the factory reads a new pull request description from the implementer's
+// final message, and when it edits the pull request, pushes or refuses.
+import { test } from 'vitest';
+import assert from 'node:assert/strict';
+import {
+  describePullRequest,
+  readPullRequestDescription,
+  runStep,
+} from '../.sandcastle/descriptions.ts';
+
+const PULL_REQUEST_URL = 'https://github.com/owner/repo/pull/110';
+
+const finalMessage = (...lines: string[]) => [...lines, '<promise>COMPLETE</promise>'].join('\n');
+
+const reviewPass = (message: string, commits = 0) => ({
+  completionSignaled: true,
+  commits,
+  finalMessage: message,
+  issue: 107,
+  mayDescribe: true,
+  mayCommitNothing: false,
+});
+
+/**
+ * Applies a run's step the way `main.ts` does once its pull request is open.
+ * @param step The step from `runStep`.
+ * @returns Each edit made to the pull request's body.
+ */
+function applyToOpenPullRequest(step: ReturnType<typeof runStep>) {
+  const edits: { url: string; body: string }[] = [];
+  if (step.action !== 'refuse' && step.body !== undefined) {
+    const problem = describePullRequest([{ url: PULL_REQUEST_URL }], step.body, (url, body) => {
+      edits.push({ url, body });
+    });
+    assert.equal(problem, undefined);
+  }
+  return edits;
+}
+
+test('a description from a run with no commits replaces the open pull request body', () => {
+  const step = runStep(
+    reviewPass(
+      finalMessage(
+        'Both findings are about the description, so I changed no code.',
+        '',
+        '<pr-description>',
+        'The failure ran on a branch cut before #54.',
+        '',
+        'Closes #94',
+        'Closes #107',
+        '</pr-description>'
+      )
+    )
+  );
+
+  assert.equal(step.action, 'describe');
+  assert.deepEqual(applyToOpenPullRequest(step), [
+    {
+      url: PULL_REQUEST_URL,
+      body: 'The failure ran on a branch cut before #54.\n\nCloses #94\nCloses #107',
+    },
+  ]);
+});
+
+test('a description that does not close the issue gets a closing line', () => {
+  const step = runStep(
+    reviewPass(
+      finalMessage('<pr-description>', 'The flake came from rounding.', '</pr-description>')
+    )
+  );
+
+  assert.deepEqual(applyToOpenPullRequest(step), [
+    { url: PULL_REQUEST_URL, body: 'The flake came from rounding.\n\nCloses #107' },
+  ]);
+});
+
+test('a description closing a different issue with a longer number still gets a closing line', () => {
+  const step = runStep(
+    reviewPass(finalMessage('<pr-description>', 'Fixes #1070', '</pr-description>'))
+  );
+
+  assert.equal(step.action, 'describe');
+  assert.equal(step.action === 'describe' && step.body, 'Fixes #1070\n\nCloses #107');
+});
+
+test('a run with commits and a description publishes the branch and then sets the body', () => {
+  const step = runStep(
+    reviewPass(finalMessage('<pr-description>', 'Clamp the idle days.', '</pr-description>'), 2)
+  );
+
+  assert.equal(step.action, 'publish');
+  assert.deepEqual(applyToOpenPullRequest(step), [
+    { url: PULL_REQUEST_URL, body: 'Clamp the idle days.\n\nCloses #107' },
+  ]);
+});
+
+test('a run with commits and no description publishes the branch and leaves the body', () => {
+  const step = runStep(reviewPass(finalMessage('I fixed both findings.'), 1));
+
+  assert.deepEqual(step, { action: 'publish', body: undefined });
+  assert.deepEqual(applyToOpenPullRequest(step), []);
+});
+
+test('a run with no commits and no description is refused', () => {
+  const step = runStep(reviewPass(finalMessage('The description needs a new cause line.')));
+
+  assert.deepEqual(step, {
+    action: 'refuse',
+    reason: '0 commit(s) and no <pr-description> block, completion signaled.',
+  });
+});
+
+test('a run with no completion signal is refused even with a description', () => {
+  const step = runStep({
+    ...reviewPass('<pr-description>\nThe cause.\n</pr-description>'),
+    completionSignaled: false,
+  });
+
+  assert.deepEqual(step, { action: 'refuse', reason: '0 commit(s), no completion signal.' });
+});
+
+test('a description on a run that may not describe, such as a rebase, is ignored', () => {
+  const message = finalMessage('<pr-description>', 'Replayed onto main.', '</pr-description>');
+
+  assert.deepEqual(runStep({ ...reviewPass(message), mayDescribe: false }), {
+    action: 'refuse',
+    reason: '0 commit(s), completion signaled.',
+  });
+  assert.deepEqual(runStep({ ...reviewPass(message, 1), mayDescribe: false }), {
+    action: 'publish',
+    body: undefined,
+  });
+});
+
+test('a Dependabot run with no commits still publishes and keeps the body', () => {
+  const step = runStep({
+    ...reviewPass(finalMessage('<pr-description>', 'Bump eslint.', '</pr-description>')),
+    mayDescribe: false,
+    mayCommitNothing: true,
+  });
+
+  assert.deepEqual(step, { action: 'publish', body: undefined });
+});
+
+test('a description with no open pull request is not set, with a reason', () => {
+  const edits: string[] = [];
+
+  const problem = describePullRequest([], 'The cause.', (url) => {
+    edits.push(url);
+  });
+
+  assert.match(problem ?? '', /no open pull request/);
+  assert.deepEqual(edits, []);
+});
+
+test('only a block whose tags stand alone on their lines is the description', () => {
+  assert.equal(
+    readPullRequestDescription(
+      'Write it between <pr-description> and </pr-description> lines.\n<promise>COMPLETE</promise>'
+    ),
+    undefined
+  );
+  assert.equal(readPullRequestDescription('<pr-description>\n  \n</pr-description>'), undefined);
+  assert.equal(
+    readPullRequestDescription(
+      [
+        '<pr-description>',
+        'A draft.',
+        '</pr-description>',
+        'On second thought:',
+        '  <pr-description>  ',
+        '  - Keeps its indented list.',
+        '</pr-description>',
+      ].join('\n')
+    ),
+    '- Keeps its indented list.'
+  );
+});
