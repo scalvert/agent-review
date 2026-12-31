@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { claudeCode } from "@ai-hero/sandcastle";
 import { runInSeatbelt } from "./logins.ts";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
+import { readPullRequestTitle, titleProblem } from "./titles.ts";
 
 /**
  * Runs one agent on one GitHub issue, in a sandbox, on its own branch.
@@ -294,6 +295,23 @@ if (rebaseMode) {
   }
 }
 
+// A squash merge makes the title the commit on main, so a new pull request
+// opens only under the implementer's conventional title. The check runs before
+// the push, so a refused title leaves nothing on GitHub.
+let pullRequestTitle = task.title;
+if (!open[0]) {
+  const title = readPullRequestTitle(messages.at(-1) ?? "");
+  const problem = titleProblem(title);
+  if (problem !== undefined || title === undefined) {
+    console.error(
+      `No pull request opened: ${problem} The branch is kept for inspection. ` +
+        `Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
+    );
+    process.exit(1);
+  }
+  pullRequestTitle = title;
+}
+
 // No force, except over the head a rebase replaced: a branch that diverged
 // from its remote otherwise fails here, with git's reason.
 const lease = replacedHead ? [`--force-with-lease=${result.branch}:${replacedHead}`] : [];
@@ -313,7 +331,7 @@ if (open[0]) {
     "--head",
     result.branch,
     "--title",
-    task.title,
+    pullRequestTitle,
     "--body",
     [
       `Closes #${issueNumber}`,
