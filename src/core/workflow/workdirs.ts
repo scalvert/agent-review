@@ -62,7 +62,7 @@ export interface HostState {
 /**
  * Why a git repository inside a work directory must be kept.
  */
-export interface RepoProblem {
+export interface RepositoryProblem {
   code: string;
   message: string;
 }
@@ -70,7 +70,7 @@ export interface RepoProblem {
 /**
  * Says why a git repository inside a work directory must be kept; empty when it need not be.
  */
-export type RepoCheck = (path: string) => RepoProblem[];
+export type RepositoryCheck = (path: string) => RepositoryProblem[];
 
 /**
  * One reason for a work directory's status.
@@ -142,7 +142,7 @@ export interface AssessOptions {
   now?: number | undefined;
   idleDays?: number | undefined;
   host?: HostState | null | undefined;
-  checkRepo?: RepoCheck | undefined;
+  checkRepo?: RepositoryCheck | undefined;
   ownLock?: boolean | undefined;
 }
 
@@ -173,7 +173,7 @@ export function assessWorkdir(
     now = Date.now(),
     idleDays = DEFAULT_IDLE_DAYS,
     host = null,
-    checkRepo = () => [],
+    checkRepo: checkRepository = () => [],
     ownLock = false,
   }: AssessOptions = {}
 ): WorkdirAssessment | null {
@@ -254,7 +254,7 @@ export function assessWorkdir(
   for (const d of scan.unreadable)
     keep.push({ code: 'unreadable', message: `${relativePath(paths.work, d)} cannot be read` });
   for (const r of scan.repos)
-    for (const why of checkRepo(r))
+    for (const why of checkRepository(r))
       keep.push({
         ...why,
         path: relativePath(paths.work, r),
@@ -323,15 +323,15 @@ export function planGc(
   {
     now = Date.now(),
     idleDays = DEFAULT_IDLE_DAYS,
-    repo = null,
+    repo: repository = null,
     hostState = () => null,
-    checkRepo = () => [],
+    checkRepo: checkRepository = () => [],
   }: {
     now?: number | undefined;
     idleDays?: number | undefined;
     repo?: string | null | undefined;
     hostState?: ((reference: ReviewId) => HostState | null) | undefined;
-    checkRepo?: RepoCheck | undefined;
+    checkRepo?: RepositoryCheck | undefined;
   } = {}
 ): GcPlan {
   // eslint-disable-next-line unicorn/prefer-number-is-safe-integer -- isSafeInteger would newly refuse huge values that are accepted today
@@ -342,7 +342,7 @@ export function planGc(
     );
   const items: WorkdirAssessment[] = [];
   for (const reference of listReviews(root)) {
-    if (repo && reference.repo !== repo) continue;
+    if (repository && reference.repo !== repository) continue;
     if (
       !existsSync(reviewPaths(root, reference).work) &&
       !isLink(reviewPaths(root, reference).work)
@@ -352,7 +352,7 @@ export function planGc(
       now,
       idleDays,
       host: hostState(reference),
-      checkRepo,
+      checkRepo: checkRepository,
     });
     if (item) items.push(item);
   }
@@ -415,8 +415,8 @@ export function applyGc(
   plan: Pick<GcPlan, 'idleDays' | 'items'>,
   {
     now = Date.now(),
-    checkRepo = () => [],
-  }: { now?: number | undefined; checkRepo?: RepoCheck | undefined } = {}
+    checkRepo: checkRepository = () => [],
+  }: { now?: number | undefined; checkRepo?: RepositoryCheck | undefined } = {}
 ): GcResult {
   const realRoot = realpathSync(root);
   const items = plan.items.map((item): GcItem => {
@@ -441,7 +441,7 @@ export function applyGc(
             now,
             idleDays: plan.idleDays,
             host: item.host,
-            checkRepo,
+            checkRepo: checkRepository,
             ownLock: true,
           });
           if (!fresh)

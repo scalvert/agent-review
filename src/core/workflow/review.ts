@@ -454,15 +454,15 @@ function coverageReasons(r: Round): Reason[] {
   for (const s of r.plan.slots) {
     const run = r.runs[s.id];
     if (run?.status === 'ok' || Object.hasOwn(r.gaps, s.id)) continue;
-    if (run)
-      out.push(
-        reason(
-          `run-${run.status}`,
-          `slot ${s.id} (${s.lens}) ${run.status}: ${run.reason}; retry it, or a person accepts the gap`,
-          { slot: s.id }
-        )
-      );
-    else out.push(reason('run-missing', `slot ${s.id} (${s.lens}) has not run`, { slot: s.id }));
+    out.push(
+      run
+        ? reason(
+            `run-${run.status}`,
+            `slot ${s.id} (${s.lens}) ${run.status}: ${run.reason}; retry it, or a person accepts the gap`,
+            { slot: s.id }
+          )
+        : reason('run-missing', `slot ${s.id} (${s.lens}) has not run`, { slot: s.id })
+    );
   }
   const requirements = r.plan.requirements;
   if (ok.length < requirements.minReviewers)
@@ -1417,8 +1417,9 @@ export function openReview(
         const sev = f.decisions['finding-severity']?.at(-1)?.label ?? null;
         if (CLEARING.has(as) && (sev === null || disqualifying.includes(sev)))
           checkActor(actor, { human: true });
-        if (f.disposition?.as === as && f.disposition?.note === note) return [];
-        return [{ type: 'finding.disposed', actor, data: { round: f.round, finding, as, note } }];
+        return f.disposition?.as === as && f.disposition?.note === note
+          ? []
+          : [{ type: 'finding.disposed', actor, data: { round: f.round, finding, as, note } }];
       },
       { opId }
     );
@@ -1525,8 +1526,9 @@ export function openReview(
     return mutate(
       (state) => {
         const f = findingOf(state, number);
-        if (f.thread?.id === thread && f.thread.url === url) return [];
-        return [{ type: 'finding.linked', actor, data: { finding: f.id, thread, url } }];
+        return f.thread?.id === thread && f.thread.url === url
+          ? []
+          : [{ type: 'finding.linked', actor, data: { finding: f.id, thread, url } }];
       },
       { opId }
     );

@@ -76,9 +76,9 @@ function refuse(message: string, reasons: Reason[]): never {
 export function describeSource(source: PolicySource): string {
   const at = source.ref ? ` at ${source.ref}` : '';
   const commit = source.commit ? ` (${source.commit.slice(0, 12)})` : '';
-  if (source.kind === 'default')
-    return `the default policy, as there is no ${source.path ?? POLICY_FILE}${at}${commit}`;
-  return `${source.path ?? POLICY_FILE}${at}${commit}`;
+  return source.kind === 'default'
+    ? `the default policy, as there is no ${source.path ?? POLICY_FILE}${at}${commit}`
+    : `${source.path ?? POLICY_FILE}${at}${commit}`;
 }
 
 /**

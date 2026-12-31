@@ -36,7 +36,7 @@ import { npmDependencyChanges } from '../src/adapters/npm.ts';
 import { githubFacts } from '../src/adapters/github.ts';
 import { gitlabAdapter } from '../src/adapters/gitlab.ts';
 import { gitlabRecordings, recordedGlab } from './gitlab-recorded.ts';
-import { copyGitRepo, gitRepo, runCli, stateRoot } from './helpers.ts';
+import { copyGitRepository, gitRepository, runCli, stateRoot } from './helpers.ts';
 import { next } from '../src/index.ts';
 
 const POLICY: Record<string, unknown> = JSON.parse(
@@ -58,32 +58,38 @@ type RatedFinding = FindingInput & { severity: string; triage?: string };
  * @returns The repository, the two commits and the changes between them.
  */
 function dependencyBump(policy: unknown) {
-  const repo = gitRepo(policy);
-  repo.git('checkout', '-q', 'main');
-  repo.write('package.json', JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.20' } }));
-  repo.write(
+  const repository = gitRepository(policy);
+  repository.git('checkout', '-q', 'main');
+  repository.write(
+    'package.json',
+    JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.20' } })
+  );
+  repository.write(
     'package-lock.json',
     JSON.stringify({
       lockfileVersion: 3,
       packages: { '': {}, 'node_modules/lodash': { version: '4.17.20' } },
     })
   );
-  const base = repo.commit('deps');
-  repo.git('checkout', '-q', '-b', 'dependabot/npm/lodash');
-  repo.write('package.json', JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.21' } }));
-  repo.write(
+  const base = repository.commit('deps');
+  repository.git('checkout', '-q', '-b', 'dependabot/npm/lodash');
+  repository.write(
+    'package.json',
+    JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.21' } })
+  );
+  repository.write(
     'package-lock.json',
     JSON.stringify({
       lockfileVersion: 3,
       packages: { '': {}, 'node_modules/lodash': { version: '4.17.21' } },
     })
   );
-  const head = repo.commit('bump lodash');
+  const head = repository.commit('bump lodash');
   return {
-    dir: repo.dir,
+    dir: repository.dir,
     base,
     head,
-    dependencyChanges: npmDependencyChanges(repo.adapter, base, head),
+    dependencyChanges: npmDependencyChanges(repository.adapter, base, head),
   };
 }
 
@@ -121,10 +127,10 @@ function eligibleCase({
   finding?: RatedFinding | null;
   classify?: { category: string; probability: number } | null;
 } = {}) {
-  const repo = copyGitRepo(bump);
-  const { head } = repo;
+  const repository = copyGitRepository(bump);
+  const { head } = repository;
   const review = openReview(stateRoot(), REF);
-  review.start({ git: repo.adapter, targetRef: 'main', head, actor: A });
+  review.start({ git: repository.adapter, targetRef: 'main', head, actor: A });
   review.recordRun({
     slot: 'correctness',
     status: 'ok',
@@ -166,7 +172,7 @@ function eligibleCase({
   const state = review.read();
   const round = state.rounds[1];
   assert.ok(round);
-  const local = localFacts({ git: repo.adapter, round, targetRef: 'main', head });
+  const local = localFacts({ git: repository.adapter, round, targetRef: 'main', head });
   assert.equal(local.mergeBase, bump.base);
   const facts = {
     observedAt: '2026-10-20T00:00:00.000Z',
@@ -184,7 +190,7 @@ function eligibleCase({
     branchProtection: { known: true, satisfied: true },
     dependencyChanges: structuredClone(bump.dependencyChanges),
   };
-  return { repo, review, state, facts, head };
+  return { repo: repository, review, state, facts, head };
 }
 
 const codes = (decision: Eligibility): string[] => decision.reasons.map((r) => r.code);
@@ -619,14 +625,14 @@ test('a disputed finding: rejecting it drops it; approving it makes it real, and
     evidence: 'e',
   };
   const run = (decision: string): Review => {
-    const repo = gitRepo(POLICY);
+    const repository = gitRepository(POLICY);
     const review = openReview(stateRoot(), REF);
-    review.start({ git: repo.adapter, targetRef: 'main', head: 'feature', actor: A });
+    review.start({ git: repository.adapter, targetRef: 'main', head: 'feature', actor: A });
     review.recordRun({
       slot: 'correctness',
       status: 'ok',
       model: 'anthropic/opus',
-      head: repo.head,
+      head: repository.head,
       actor: A,
       findings: [f],
     });
@@ -634,7 +640,7 @@ test('a disputed finding: rejecting it drops it; approving it makes it real, and
       slot: 'security',
       status: 'ok',
       model: 'openai/gpt-5.5',
-      head: repo.head,
+      head: repository.head,
       actor: A,
     });
     review.advance({ actor: A });
@@ -646,7 +652,7 @@ test('a disputed finding: rejecting it drops it; approving it makes it real, and
         probability: 0.9,
         rationale: 'r',
         verifier: { model },
-        head: repo.head,
+        head: repository.head,
         actor: A,
       });
     d('finding-verification', 'confirmed', 'openai/gpt-5.5');
@@ -666,7 +672,7 @@ test('a disputed finding: rejecting it drops it; approving it makes it real, and
       probability: 0.95,
       rationale: 'r',
       classifier: { model: 'openai/gpt-5.5' },
-      head: repo.head,
+      head: repository.head,
       actor: A,
     });
     review.report({ actor: A });
@@ -694,9 +700,9 @@ test('once the change is classified, only a person can change its category', () 
   const { review, head } = eligibleCase({
     classify: { category: 'security-sensitive', probability: 0.95 },
   });
-  const cls = (category: string, actor: string) =>
+  const cls = (actor: string) =>
     review.classify({
-      category,
+      category: 'deps-patch',
       probability: 0.99,
       rationale: 'r',
       classifier: { model: 'openai/gpt-5.5' },
@@ -704,17 +710,17 @@ test('once the change is classified, only a person can change its category', () 
       actor,
     });
   assert.throws(
-    () => cls('deps-patch', A),
+    () => cls(A),
     (error: WorkflowError) => error.code === 'workflow/forbidden'
   );
   assert.equal(review.read().rounds[1]?.classification?.category, 'security-sensitive');
-  cls('deps-patch', 'human:steve');
+  cls('human:steve');
   assert.equal(review.read().rounds[1]?.classification?.category, 'deps-patch');
 });
 
 // A version 3 lockfile with these packages.
-const lock = (pkgs: Record<string, unknown>, extra: Record<string, unknown> = {}): string =>
-  JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...pkgs }, ...extra });
+const lock = (pkgs: Record<string, unknown>): string =>
+  JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...pkgs } });
 // A lockfile entry for lodash at this version, from the npm registry.
 const lodash = (v: string, more: Record<string, unknown> = {}) => ({
   'node_modules/lodash': {
@@ -726,18 +732,21 @@ const lodash = (v: string, more: Record<string, unknown> = {}) => ({
 });
 
 test('the npm adapter fails closed on what is not a plain version step', () => {
-  const repo = gitRepo(POLICY);
-  repo.git('checkout', '-q', 'main');
-  repo.write('package.json', JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.20' } }));
-  repo.write('package-lock.json', lock(lodash('4.17.20')));
-  const base = repo.commit('base');
+  const repository = gitRepository(POLICY);
+  repository.git('checkout', '-q', 'main');
+  repository.write(
+    'package.json',
+    JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.20' } })
+  );
+  repository.write('package-lock.json', lock(lodash('4.17.20')));
+  const base = repository.commit('base');
   const at = (packageJson: unknown, lockText: string): string => {
-    repo.write('package.json', JSON.stringify(packageJson));
-    repo.write('package-lock.json', lockText);
-    return repo.commit('change');
+    repository.write('package.json', JSON.stringify(packageJson));
+    repository.write('package-lock.json', lockText);
+    return repository.commit('change');
   };
   const changes = (head: string): (string | null)[][] =>
-    (npmDependencyChanges(repo.adapter, base, head) ?? []).map((c) => [
+    (npmDependencyChanges(repository.adapter, base, head) ?? []).map((c) => [
       c.name,
       c.change,
       c.detail ?? null,
@@ -789,7 +798,7 @@ test('the npm adapter fails closed on what is not a plain version step', () => {
     JSON.stringify({ lockfileVersion: 1, dependencies: { lodash: { version: '4.17.21' } } })
   );
   assert.equal(
-    npmDependencyChanges(repo.adapter, base, v1),
+    npmDependencyChanges(repository.adapter, base, v1),
     null,
     'a lockfile without a packages map is no evidence'
   );

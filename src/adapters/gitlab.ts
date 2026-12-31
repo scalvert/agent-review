@@ -136,7 +136,8 @@ function pages(request: Request, path: string): { items: GitLabJson[]; complete:
       'GET',
       `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`
     );
-    if (!Array.isArray(batch)) throw new Error(`GitLab GET ${path}: the response is not a list`);
+    if (!Array.isArray(batch))
+      throw new TypeError(`GitLab GET ${path}: the response is not a list`);
     items.push(...batch);
     if (batch.length < 100) return { items, complete: true };
   }

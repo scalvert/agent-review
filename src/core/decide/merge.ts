@@ -80,10 +80,9 @@ const KEYS: [string, (provenance: EligibilityProvenance) => unknown][] = [
   ['facts source', (p) => p.factsSource],
 ];
 
-const why = (code: string, message: string, extra: Record<string, unknown> = {}): Reason => ({
+const why = (code: string, message: string): Reason => ({
   code,
   message,
-  ...extra,
 });
 
 /**

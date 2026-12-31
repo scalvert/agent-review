@@ -33,17 +33,17 @@ import {
 import type {
   HostState,
   Lease,
-  RepoProblem,
+  RepositoryProblem,
   ReviewId,
   ReviewPaths,
   StoreError,
   WorkdirReason,
   WorkdirStatus,
 } from '../src/index.ts';
-import { repoWorkState } from '../src/adapters/git.ts';
+import { repositoryWorkState } from '../src/adapters/git.ts';
 import { pullState } from '../src/adapters/github.ts';
 import { acquire, release } from '../src/core/store/lock.ts';
-import { gitRepo, runCli } from './helpers.ts';
+import { gitRepository, runCli } from './helpers.ts';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -51,7 +51,7 @@ const AGENT = 'agent:test';
 const root = (): string => mkdtempSync(path.join(tmpdir(), 'gc-'));
 const code = (c: string) => (error: StoreError) => error.code === c;
 const later = (days: number): number => Date.now() + days * DAY;
-const REPO = gitRepo({ version: 1 });
+const REPO = gitRepository({ version: 1 });
 
 /**
  * A review's reference, work directory, lease and paths.
@@ -79,12 +79,12 @@ function review(
   state: string,
   key: string,
   {
-    repo = 'acme/widgets',
+    repo: repository = 'acme/widgets',
     file = 'scratch.txt',
     reported = false,
   }: { repo?: string; file?: string | null; reported?: boolean } = {}
 ): ReviewFixture {
-  const reference = { repo, key };
+  const reference = { repo: repository, key };
   const r = openReview(state, reference);
   r.start({
     git: REPO.adapter,
@@ -388,7 +388,7 @@ test('git work protects a directory: uncommitted, untracked, unpushed or stashed
   for (const [key, change] of Object.entries(cases))
     change(clone(review(state, key, { file: null }).path));
 
-  const plan = byKey(planGc(state, { idleDays: 0, now: later(1), checkRepo: repoWorkState }));
+  const plan = byKey(planGc(state, { idleDays: 0, now: later(1), checkRepo: repositoryWorkState }));
   assert.deepEqual(
     status(plan.clean),
     ['idle', true, 'idle'],
@@ -424,11 +424,11 @@ test('checking a clone does not rewrite its index, so planning neither moves its
   utimesSync(path.join(directory, 'a.txt'), touched, touched);
   const before = statSync(index).mtimeMs;
 
-  const plan = planGc(state, { idleDays: 0, checkRepo: repoWorkState });
+  const plan = planGc(state, { idleDays: 0, checkRepo: repositoryWorkState });
   assert.deepEqual(status(plan.items[0]), ['idle', true, 'idle']);
   assert.equal(statSync(index).mtimeMs, before, 'planning leaves the index alone');
 
-  const done = applyGc(state, plan, { checkRepo: repoWorkState });
+  const done = applyGc(state, plan, { checkRepo: repositoryWorkState });
   assert.equal(done.items[0]?.removed, true, JSON.stringify(done.items[0]?.reasons));
   assert.ok(!existsSync(workPath));
 });
@@ -464,7 +464,7 @@ test('a linked worktree on a branch can go; one with commits only its HEAD has i
   git(path.join(detached, 'wt'), 'add', '-A');
   git(path.join(detached, 'wt'), 'commit', '-q', '-m', 'only HEAD has this');
 
-  const plan = byKey(planGc(state, { idleDays: 0, now: later(1), checkRepo: repoWorkState }));
+  const plan = byKey(planGc(state, { idleDays: 0, now: later(1), checkRepo: repositoryWorkState }));
   assert.equal(plan.branch?.removable, true, 'the branch keeps the commit in the main repository');
   assert.deepEqual(status(plan.detached), ['protected', false, 'git-unpushed']);
   assert.match(String(plan.detached?.reasons[0]?.message), /on no remote or branch/);
@@ -475,7 +475,11 @@ test('protected: a repository git cannot read, or a review the harness cannot re
   const { path: workPath } = review(state, '1', { file: null });
   mkdirSync(path.join(workPath, 'broken'));
   writeFileSync(path.join(workPath, 'broken', '.git'), 'gitdir: /nonexistent/worktree\n');
-  const [item] = planGc(state, { idleDays: 0, now: later(1), checkRepo: repoWorkState }).items;
+  const [item] = planGc(state, {
+    idleDays: 0,
+    now: later(1),
+    checkRepo: repositoryWorkState,
+  }).items;
   assert.deepEqual(status(item), ['protected', false, 'git-unreadable']);
 
   const other = review(state, '2');
@@ -502,12 +506,12 @@ test('apply assesses again under the lock: a new lease, a held lock, a change, o
   writeFileSync(late, 'x');
   const future = new Date(Date.now() + 5000);
   utimesSync(late, future, future);
-  const checkRepo = (r: string): RepoProblem[] =>
+  const checkRepository = (r: string): RepositoryProblem[] =>
     r === path.join(gitWork.path, 'repo')
       ? [{ code: 'git-uncommitted', message: '1 uncommitted path' }]
       : [];
   try {
-    const done = byKey(applyGc(state, plan, { now: later(1), checkRepo }));
+    const done = byKey(applyGc(state, plan, { now: later(1), checkRepo: checkRepository }));
     assert.deepEqual(status(done.leased), ['in-use', false, 'leased']);
     assert.deepEqual(status(done.locked), ['protected', false, 'locked']);
     assert.deepEqual(status(done.changed), ['protected', false, 'changed']);

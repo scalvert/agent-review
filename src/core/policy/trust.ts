@@ -156,10 +156,11 @@ export function trustedPolicy({
     let message: string;
     if (headBytes === null)
       message = `this change deletes ${path}; a person must review it, and the policy at ${targetRef} still applies`;
-    else if (tipBytes !== null && headPath !== path)
-      message = `this change moves the policy from ${path} to ${headPath}; a person must review it, and the policy at ${targetRef} still applies until it merges`;
-    else
+    else if (tipBytes === null || headPath === path) {
       message = `this change edits ${headPath}; a person must review it, and the policy at ${targetRef} still applies until it merges`;
+    } else {
+      message = `this change moves the policy from ${path} to ${headPath}; a person must review it, and the policy at ${targetRef} still applies until it merges`;
+    }
     escalations.push({ code: POLICY_CHANGE, path: headPath, message });
   }
   return {

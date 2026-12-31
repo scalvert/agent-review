@@ -4,7 +4,7 @@ import { writeSync } from 'node:fs';
 import { openLog } from '../../src/core/store/event-log.ts';
 
 // The tests pass every argument but the last.
-const [root, repo, key, n, timeoutMs] = process.argv.slice(2) as [
+const [root, repository, key, n, timeoutMs] = process.argv.slice(2) as [
   string,
   string,
   string,
@@ -22,7 +22,7 @@ if (process.env.AGENT_REVIEW_TEST_BARRIER) {
 
 const log = openLog(
   root,
-  { repo, key },
+  { repo: repository, key },
   { lock: timeoutMs ? { timeoutMs: Number(timeoutMs) } : undefined }
 );
 try {

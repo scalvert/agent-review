@@ -33,8 +33,8 @@ import type {
   Round,
 } from '../src/index.ts';
 import { renderNext } from '../src/cli/render.ts';
-import { finding, gitRepo, stateRoot } from './helpers.ts';
-import type { GitRepo } from './helpers.ts';
+import { finding, gitRepository, stateRoot } from './helpers.ts';
+import type { GitRepository } from './helpers.ts';
 
 const REF = { repo: 'acme/widgets', key: '42' };
 const AGENT = 'agent:test';
@@ -134,17 +134,17 @@ interface OldData {
 function setup(
   policy: unknown,
   options: { lenses?: string[] } = {}
-): { repo: GitRepo; review: Review; head: string; state: ReviewState } {
-  const repo = gitRepo(policy);
+): { repo: GitRepository; review: Review; head: string; state: ReviewState } {
+  const repository = gitRepository(policy);
   const review = openReview(stateRoot(), REF);
   const started = review.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     lenses: options.lenses ?? ['security'],
     actor: AGENT,
   });
-  return { repo, review, head: repo.head, state: started.state };
+  return { repo: repository, review, head: repository.head, state: started.state };
 }
 
 /**
@@ -706,12 +706,12 @@ test('a policy change on the target invalidates the round; the target moving alo
 });
 
 test('a pull request that weakens its policy is reviewed under the trusted one, and a person must look', () => {
-  const repo = gitRepo({ version: 1, independence: { minFamilies: 2 } });
-  repo.write('ptal.json', JSON.stringify({ version: 1, independence: { minFamilies: 1 } }));
-  const head = repo.commit('weaken');
+  const repository = gitRepository({ version: 1, independence: { minFamilies: 2 } });
+  repository.write('ptal.json', JSON.stringify({ version: 1, independence: { minFamilies: 1 } }));
+  const head = repository.commit('weaken');
   const review = openReview(stateRoot(), REF);
   const s = review.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     actor: AGENT,
@@ -724,7 +724,7 @@ test('a pull request that weakens its policy is reviewed under the trusted one, 
   assert.throws(
     () =>
       review.start({
-        git: repo.adapter,
+        git: repository.adapter,
         targetRef: 'main',
         head,
         actor: AGENT,
@@ -735,11 +735,14 @@ test('a pull request that weakens its policy is reviewed under the trusted one, 
 });
 
 test('a change to an escalation path goes to a person', () => {
-  const repo = gitRepo({ version: 1, escalation: { paths: ['ptal.json', '.github/**'] } });
-  repo.write('.github/workflows/ci.yml', 'on: push\n');
-  repo.commit('ci');
+  const repository = gitRepository({
+    version: 1,
+    escalation: { paths: ['ptal.json', '.github/**'] },
+  });
+  repository.write('.github/workflows/ci.yml', 'on: push\n');
+  repository.commit('ci');
   const s = openReview(stateRoot(), REF).start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     actor: AGENT,
@@ -933,16 +936,22 @@ test('retries are predictable: the same run twice is a no-op, a failed slot can 
 
 test('resuming: a fresh process reads the same state and the same next step', () => {
   const root = stateRoot();
-  const repo = gitRepo({ version: 1 });
+  const repository = gitRepository({ version: 1 });
   const a = openReview(root, REF);
   a.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     lenses: ['security'],
     actor: AGENT,
   });
-  a.recordRun({ slot: 'correctness', status: 'ok', model: OPUS, head: repo.head, actor: AGENT });
+  a.recordRun({
+    slot: 'correctness',
+    status: 'ok',
+    model: OPUS,
+    head: repository.head,
+    actor: AGENT,
+  });
   const b = openReview(root, REF);
   assert.deepEqual(next(b.read()), next(a.read()));
   const resumed = next(b.read());
@@ -954,10 +963,10 @@ test('resuming: a fresh process reads the same state and the same next step', ()
 
 test('parallel reviewer processes on different slots all land', async () => {
   const root = stateRoot();
-  const repo = gitRepo({ version: 1 });
+  const repository = gitRepository({ version: 1 });
   const lenses = ['security', 'tests', 'docs', 'api-compat', 'data', 'taste', 'spec-fit'];
   openReview(root, REF).start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     lenses,
@@ -979,7 +988,7 @@ test('parallel reviewer processes on different slots all land', async () => {
             REF.key,
             slot,
             index % 2 ? GPT : OPUS,
-            repo.head,
+            repository.head,
           ]);
           let error = '';
           c.stderr.on('data', (d) => (error += d));
@@ -1057,10 +1066,10 @@ test('an event type this version does not know stops the read', () => {
 });
 
 test('the default plan can complete: enough slots for the family minimum', () => {
-  const repo = gitRepo({ version: 1 });
+  const repository = gitRepository({ version: 1 });
   const review = openReview(stateRoot(), REF);
   const s = review.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     actor: AGENT,
@@ -1074,14 +1083,14 @@ test('the default plan can complete: enough slots for the family minimum', () =>
     slot: 'correctness',
     status: 'ok',
     model: OPUS,
-    head: repo.head,
+    head: repository.head,
     actor: AGENT,
   });
   review.recordRun({
     slot: 'correctness-2',
     status: 'ok',
     model: GPT,
-    head: repo.head,
+    head: repository.head,
     actor: AGENT,
   });
   assert.equal(next(review.advance({ actor: AGENT }).state).action?.do, 'report');
@@ -1246,7 +1255,7 @@ test('the round cap: an agent is refused past it, a person can go past it, and v
   );
   const old = openReview(root, reference);
   importLegacyV1(old.log, reference, v1);
-  const fresh = gitRepo({ version: 1 });
+  const fresh = gitRepository({ version: 1 });
   assert.throws(
     () => old.start({ git: fresh.adapter, targetRef: 'main', head: 'feature', actor: AGENT }),
     refused(REFUSED, ['round-cap'])
@@ -1278,7 +1287,7 @@ test('the round cap counts one v1 round per head: v1 retries at the same head ar
   const old = openReview(root, reference);
   importLegacyV1(old.log, reference, v1);
   assert.equal(next(old.read()).roundsSoFar, 2);
-  const fresh = gitRepo({ version: 1 });
+  const fresh = gitRepository({ version: 1 });
   const s = old.start({
     git: fresh.adapter,
     targetRef: 'main',
@@ -1521,16 +1530,16 @@ test('findings are numbered in report order when the round reports, and numbers 
 
 test('a log from before 0.3, without candidate or finding numbers, is numbered the same way', () => {
   const root = stateRoot();
-  const repo = gitRepo({ version: 1 });
+  const repository = gitRepository({ version: 1 });
   const review = openReview(root, REF);
   review.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     lenses: ['security'],
     actor: AGENT,
   });
-  const s = reportOne(review, repo.head, 'blocker');
+  const s = reportOne(review, repository.head, 'blocker');
   const old = openLog(root, REF)
     .read()
     .events.map((logged) => {
@@ -1557,16 +1566,16 @@ test('a log from before 0.3, without candidate or finding numbers, is numbered t
 
 test("a dispute raised by 0.2, whose message names a key, is shown with the finding's number", () => {
   const root = stateRoot();
-  const repo = gitRepo({ version: 1, independence: { verifier: 'model' } });
+  const repository = gitRepository({ version: 1, independence: { verifier: 'model' } });
   const review = openReview(root, REF);
   review.start({
-    git: repo.adapter,
+    git: repository.adapter,
     targetRef: 'main',
     head: 'feature',
     lenses: ['security'],
     actor: AGENT,
   });
-  happyPanel(review, repo.head);
+  happyPanel(review, repository.head);
   const v = (candidate: number, model: string, label: string) =>
     review.decide({
       candidate,
@@ -1575,7 +1584,7 @@ test("a dispute raised by 0.2, whose message names a key, is shown with the find
       probability: label === 'confirmed' ? 0.9 : 0.2,
       rationale: 'r',
       verifier: { model },
-      head: repo.head,
+      head: repository.head,
       actor: AGENT,
     });
   v(1, GPT, 'refuted');
@@ -1593,7 +1602,7 @@ test("a dispute raised by 0.2, whose message names a key, is shown with the find
       probability: 0.8,
       rationale: 'r',
       verifier: { model: OPUS },
-      head: repo.head,
+      head: repository.head,
       actor: AGENT,
     });
   review.report({ actor: AGENT });

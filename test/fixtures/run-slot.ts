@@ -3,7 +3,7 @@
 import { openReview } from '../../src/index.ts';
 
 // The tests pass every argument.
-const [root, repo, key, slot, model, head] = process.argv.slice(2) as [
+const [root, repository, key, slot, model, head] = process.argv.slice(2) as [
   string,
   string,
   string,
@@ -12,7 +12,7 @@ const [root, repo, key, slot, model, head] = process.argv.slice(2) as [
   string,
 ];
 try {
-  const r = openReview(root, { repo, key }).recordRun({
+  const r = openReview(root, { repo: repository, key }).recordRun({
     slot,
     status: 'ok',
     model,
