@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v4
       - run: npm ci
       - run: npm run lint
       - run: npm run format:check
@@ -32,7 +32,7 @@ jobs:
       MISE_NODE_VERSION: ${{ matrix.node }}
     steps:
       - uses: actions/checkout@v4
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v4
       - run: node --version
       - run: npm ci
       - run: npm run build
