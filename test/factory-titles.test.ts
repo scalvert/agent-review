@@ -36,8 +36,25 @@ test('a title that names an element is read whole', () => {
 });
 
 test('an imperative opening verb is accepted', () => {
-  for (const title of ['feat: add a thing', 'fix: embed the log', 'chore: bring back the check']) {
+  for (const title of [
+    'feat: add a thing',
+    'fix: embed the log',
+    'chore: bring back the check',
+    'fix: alias the old command',
+    'refactor: focus the parser',
+    'fix: set the timeout',
+  ]) {
     assert.equal(titleProblem(title), undefined, `title: ${title}`);
+  }
+});
+
+test('a scope that names a path is accepted', () => {
+  assert.equal(titleProblem('fix(src/core): preserve review history'), undefined);
+});
+
+test('an irregular past tense opening verb is refused', () => {
+  for (const title of ['fix: wrote the run log', 'feat: made the command', 'fix: has a check']) {
+    assert.match(titleProblem(title) ?? '', /which is not an imperative verb/, `title: ${title}`);
   }
 });
 
@@ -60,7 +77,7 @@ test('a missing or malformed title is refused with a reason', () => {
     ['feat: Add a thing', /does not start with a lowercase letter/],
     ['feature: add a thing', /starts with the type "feature"/],
     ['feat:add a thing', /is not a conventional commit/],
-    ['feat(Factory): add a thing', /is not a conventional commit/],
+    ['feat(): add a thing', /is not a conventional commit/],
     ['fix: run !`date`', /refuses as a shell expression/],
   ];
 
