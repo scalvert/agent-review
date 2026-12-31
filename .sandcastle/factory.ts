@@ -17,8 +17,8 @@ import {
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { EDIT_FAILED_EXIT_CODE } from "./descriptions.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
-import { commandRunner, keepAwake, repoName } from "./service.ts";
-import { ghTracker, issuesToWork, macNotifier, passSummary, reportPass, type PassOutcome } from "./status.ts";
+import { commandRunner, keepAwake, OPEN_ALERTS_VARIABLE, repoName } from "./service.ts";
+import { ghTracker, issuesToWork, macNotifier, openAlertsFrom, passSummary, reportPass, type Alert, type PassOutcome } from "./status.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -647,7 +647,13 @@ async function pass() {
     ? only.map((n) => issues.find((i) => i.number === n)).filter((i): i is Issue => Boolean(i))
     : issues;
 
-  const outcome: PassOutcome = { finishedAt: new Date(), merged: [], split: [], waiting: [], needsHuman: [], alerts: [] };
+  let alerts: Alert[] = [];
+  try {
+    alerts = openAlertsFrom(process.env[OPEN_ALERTS_VARIABLE]);
+  } catch (error) {
+    console.log(`The status issue will list no open alerts this pass, because the supervisor's list is unreadable: ${(error as Error).message}`);
+  }
+  const outcome: PassOutcome = { finishedAt: new Date(), merged: [], split: [], waiting: [], needsHuman: [], alerts };
   const { merged, split, waiting, needsHuman: stuck } = outcome;
   for (let issue = queue.shift(); issue; issue = queue.shift()) {
     if (issue.author.login !== owner) continue;

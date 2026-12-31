@@ -15,6 +15,13 @@ import type { Alert } from "./status.ts";
 export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
 
 /**
+ * The environment variable through which the supervisor hands its open
+ * alerts, as a JSON list, to the factory's pass, which lists them on the
+ * status issue.
+ */
+export const OPEN_ALERTS_VARIABLE = "FACTORY_OPEN_ALERTS";
+
+/**
  * Files whose change means the running supervisor is out of date. The
  * supervisor loads them once, so it exits after a good pass of a version that
  * changed them, and launchd starts it again on the new code.
@@ -396,6 +403,9 @@ const changesDependencies = (files: string[]) => files.includes("package-lock.js
 const readCommit = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim() || undefined : undefined);
 const short = (commit: string) => commit.slice(0, 7);
 
+const inheritedEnvironment = () =>
+  Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+
 const failedVersionAlert = (commit: string, message: string): Alert => ({ key: `failed-version-${commit}`, message });
 
 /** What one pass of the supervisor needs. */
@@ -427,7 +437,9 @@ export interface SuperviseOptions {
  * from before it, so every pass raises it again. The alert path sends a key
  * only once, so a raised alert that is already out costs one read of the
  * status issue, and one that could not be sent goes out on a later pass
- * without any record of it here.
+ * without any record of it here. The supervisor also hands each open alert to
+ * the factory's pass in {@link OPEN_ALERTS_VARIABLE}, so the status issue the
+ * pass rewrites lists it.
  * @param options The paths, runner, alert and log.
  * @returns "reload" when the supervisor's own files changed and it should
  *   exit for launchd to start the new code, otherwise "continue".
@@ -440,12 +452,17 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
   const current = git(["rev-parse", "HEAD"], "Reading the factory's commit");
   const fallback = readCommit(paths.trial);
   const bad = readCommit(paths.bad);
+  const openAlerts: Alert[] = [];
   if (bad && runner("git", ["merge-base", "--is-ancestor", bad, current], inClone).status !== 0) {
-    options.alert(
+    openAlerts.push(
       failedVersionAlert(bad, `The factory at ${short(bad)} failed its first pass, so the service runs an earlier version and stays there until main changes .sandcastle/ again.`),
     );
   }
-  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, inherit: true }).status;
+  for (const open of openAlerts) options.alert(open);
+  // The pass rewrites the status issue, so it gets the open alerts to list
+  // there; without them, the body would say no alert is open while one is.
+  const environment = openAlerts.length > 0 ? { env: { ...inheritedEnvironment(), [OPEN_ALERTS_VARIABLE]: JSON.stringify(openAlerts) } } : {};
+  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, ...environment, inherit: true }).status;
 
   if (fallback) {
     if (status !== 0) {

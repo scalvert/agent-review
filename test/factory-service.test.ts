@@ -13,6 +13,7 @@ import {
   installService,
   keepAwake,
   launchAgentPlist,
+  OPEN_ALERTS_VARIABLE,
   repoName,
   servicePath,
   servicePaths,
@@ -29,7 +30,7 @@ import {
   type ListenerProcess,
   type RollupEntry,
 } from '../.sandcastle/checks.ts';
-import type { Alert } from '../.sandcastle/status.ts';
+import { openAlertsFrom, reportPass, type Alert } from '../.sandcastle/status.ts';
 
 const home = () => mkdtempSync(path.join(tmpdir(), 'factory-home-'));
 const ok = (stdout = ''): CommandResult => ({ status: 0, stdout, stderr: '' });
@@ -556,6 +557,66 @@ test('a factory commit that throws at startup leads to a run on the last good ve
     new Set(service.alerts.map((raised) => raised.key)),
     new Set(['failed-version-broken99'])
   );
+});
+
+test('the full pass after a rollback lists the open alert on the status issue, whether or not it was already delivered', () => {
+  for (const delivered of [false, true]) {
+    const clone = fakeClone({
+      head: 'good1234',
+      main: 'broken99',
+      changed: { 'good1234..broken99': ['.sandcastle/factory.ts'] },
+      factoryStatus: { broken99: 1 },
+      history: ['good1234', 'broken99'],
+    });
+    const service = supervisor(clone.runner);
+    supervisePass(service.options);
+    supervisePass(service.options);
+    assert.equal(clone.state.head, 'good1234');
+    supervisePass(service.options);
+
+    const passes = clone.calls.filter((call) => call.command === 'npx');
+    assert.equal(
+      passes[0]?.options?.env,
+      undefined,
+      'a pass with no open alert keeps the environment'
+    );
+    const fallbackPass = passes.at(-1)?.options?.env ?? {};
+    assert.equal(fallbackPass.PATH, process.env.PATH);
+    const alerts = openAlertsFrom(fallbackPass[OPEN_ALERTS_VARIABLE]);
+    assert.deepEqual(
+      alerts.map((open) => open.key),
+      ['failed-version-broken99']
+    );
+
+    const bodies: string[] = [];
+    const shown: Alert[] = [];
+    reportPass(
+      { finishedAt: new Date(), merged: [], split: [], waiting: [], needsHuman: [], alerts },
+      {
+        namedIssues: [],
+        tracker: {
+          find: () => ({ number: 3, pinned: true }),
+          create: () => 3,
+          edit: (_issue, body) => {
+            bodies.push(body);
+          },
+          pin: () => {},
+          alertKeys: () => (delivered ? ['failed-version-broken99'] : []),
+          comment: () => {},
+        },
+        notify: (alert) => {
+          shown.push(alert);
+        },
+        owner: 'owner',
+        log: () => {},
+      }
+    );
+    assert.match(
+      bodies[0] ?? '',
+      /### Open alerts\n\n- The factory at broken9 failed its first pass/
+    );
+    assert.equal(shown.length, delivered ? 0 : 1);
+  }
 });
 
 test('the alert for a failed version is raised again on each pass until the service runs a version after it', () => {

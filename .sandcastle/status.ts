@@ -1,4 +1,4 @@
-import { must, type Runner } from "./service.ts";
+import { must, OPEN_ALERTS_VARIABLE, type Runner } from "./service.ts";
 
 /**
  * The factory's report to the owner: one pinned issue titled "Factory status",
@@ -130,16 +130,39 @@ export function alertComment(alert: Alert, owner: string): string {
  * The alerts still to send: those whose key no comment on the status issue
  * names, each key once.
  * @param alerts The alerts raised.
- * @param comments The bodies of the status issue's comments.
+ * @param sentKeys The keys that the status issue's comments name.
  * @returns The alerts to send, in the order raised.
  */
-export function pendingAlerts(alerts: Alert[], comments: string[]): Alert[] {
-  const seen = new Set<string>();
+export function pendingAlerts(alerts: Alert[], sentKeys: string[]): Alert[] {
+  const seen = new Set(sentKeys);
   return alerts.filter((alert) => {
-    if (seen.has(alert.key) || comments.some((comment) => comment.includes(alertMarker(alert.key)))) return false;
+    if (seen.has(alert.key)) return false;
     seen.add(alert.key);
     return true;
   });
+}
+
+/**
+ * The alerts the supervisor holds open, read from the environment variable it
+ * sets for the factory's pass, so the pass lists them on the status issue.
+ * @param value The variable's value, or undefined when the supervisor set none.
+ * @returns The open alerts, or none when the variable is unset.
+ * @throws When the value is not a JSON list of alerts, each with a string key and message.
+ */
+export function openAlertsFrom(value: string | undefined): Alert[] {
+  if (value === undefined || value === "") return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch (error) {
+    throw new Error(`${OPEN_ALERTS_VARIABLE} is not JSON: ${(error as Error).message}`);
+  }
+  const isAlert = (entry: unknown): entry is Alert =>
+    typeof entry === "object" && entry !== null && typeof (entry as Alert).key === "string" && typeof (entry as Alert).message === "string";
+  if (!Array.isArray(parsed) || !parsed.every(isAlert)) {
+    throw new Error(`${OPEN_ALERTS_VARIABLE} is not a list of alerts, each with a key and a message: ${value}`);
+  }
+  return parsed.map(({ key, message }) => ({ key, message }));
 }
 
 /** The status issue as GitHub reports it. */
@@ -158,8 +181,8 @@ export interface StatusTracker {
   edit: (issue: number, body: string) => void;
   /** Pins the issue. */
   pin: (issue: number) => void;
-  /** The bodies of the owner's comments on the issue, from every page. */
-  comments: (issue: number) => string[];
+  /** The alert keys that the owner's comments on the issue name, from every page. */
+  alertKeys: (issue: number) => string[];
   /** Posts a comment on the issue. */
   comment: (issue: number, body: string) => void;
 }
@@ -197,7 +220,7 @@ export function sendAlerts(alerts: Alert[], options: AlertOptions): void {
 }
 
 function sendTo(issue: number, alerts: Alert[], options: AlertOptions): void {
-  for (const alert of pendingAlerts(alerts, options.tracker.comments(issue))) {
+  for (const alert of pendingAlerts(alerts, options.tracker.alertKeys(issue))) {
     // The comment is the only record that an alert went out, so it follows a
     // notification that succeeded. A factory that stops between the two shows
     // the notification again on its next pass; posting first would instead
@@ -265,6 +288,9 @@ export function reportPass(outcome: PassOutcome, options: ReportOptions): void {
   }
 }
 
+/** How many comments the tracker asks GitHub for at a time, the most GitHub returns. */
+const COMMENTS_PER_PAGE = 100;
+
 /**
  * The status tracker over `gh`, run in the repository's checkout. It reads
  * every page of open issues and comments, and counts only the owner's, so no
@@ -307,10 +333,23 @@ export function ghTracker(runner: Runner, owner: string): StatusTracker {
     pin: (issue) => {
       gh(["issue", "pin", String(issue)], `Pinning the status issue #${issue}`);
     },
-    comments: (issue) =>
-      records<{ body: string }>(`repos/{owner}/{repo}/issues/${issue}/comments?per_page=100`, "body", `Reading the comments on #${issue}`).map(
-        (comment) => comment.body,
-      ),
+    alertKeys: (issue) => {
+      // Alerts add comments for as long as the factory runs, and one page of
+      // long bodies can outgrow the runner's output buffer, which would fail
+      // every later read and stop every alert. So the tracker asks for one
+      // page at a time and has jq print only the page's size and its keys.
+      const program = `{count: length, keys: [.[] | select(.user.login == ${JSON.stringify(owner)}) | (.body // "") | match(${JSON.stringify(alertMarker("(.+?)"))}; "g") | .captures[0].string]}`;
+      const keys: string[] = [];
+      for (let page = 1; ; page++) {
+        const read = gh(
+          ["api", `repos/{owner}/{repo}/issues/${issue}/comments?per_page=${COMMENTS_PER_PAGE}&page=${page}`, "--jq", program],
+          `Reading page ${page} of the comments on #${issue}`,
+        );
+        const result = JSON.parse(read) as { count: number; keys: string[] };
+        keys.push(...result.keys);
+        if (result.count < COMMENTS_PER_PAGE) return keys;
+      }
+    },
     comment: (issue, body) => {
       gh(["issue", "comment", String(issue), "--body", body], `Commenting on the status issue #${issue}`);
     },

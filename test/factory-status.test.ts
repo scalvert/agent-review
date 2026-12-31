@@ -8,6 +8,7 @@ import {
   ghTracker,
   issuesToWork,
   macNotifier,
+  openAlertsFrom,
   passSummary,
   reportPass,
   sendAlerts,
@@ -35,6 +36,14 @@ const OUTCOME: PassOutcome = {
 };
 
 const quiet: PassOutcome = { ...OUTCOME, alerts: [] };
+
+/**
+ * The alert keys a comment names, as the tracker's jq program finds them.
+ * @param body The comment's body.
+ * @returns The keys, in order.
+ */
+const keysIn = (body: string): string[] =>
+  Array.from(body.matchAll(/<!-- factory-alert: (.+?) -->/g), (match) => match[1] ?? '');
 
 /**
  * An issue tracker that records what the factory asked of it.
@@ -73,9 +82,9 @@ function tracker(options: { issue?: StatusIssue; comments?: string[]; refusePin?
         if (options.refusePin) throw new Error('GitHub refused the pin.');
         if (issue) issue = { ...issue, pinned: true };
       },
-      comments: (number: number) => {
+      alertKeys: (number: number) => {
         calls.push(`comments #${number}`);
-        return [...comments];
+        return comments.flatMap((body) => keysIn(body));
       },
       comment: (number: number, body: string) => {
         calls.push(`comment #${number}`);
@@ -299,6 +308,16 @@ test('an alert raised with no status issue yet opens one to comment on', () => {
   assert.deepEqual(github.calls, ['find', 'create', 'comments #7', 'comment #7']);
 });
 
+test("the supervisor's open alerts reach the pass, and a malformed list fails with the reason", () => {
+  assert.deepEqual(openAlertsFrom(undefined), []);
+  assert.deepEqual(openAlertsFrom(JSON.stringify(OUTCOME.alerts)), OUTCOME.alerts);
+  assert.throws(() => openAlertsFrom('{'), /FACTORY_OPEN_ALERTS is not JSON/);
+  assert.throws(
+    () => openAlertsFrom('[{"key":"a"}]'),
+    /FACTORY_OPEN_ALERTS is not a list of alerts, each with a key and a message/
+  );
+});
+
 test('the factory does not work on its own status issue', () => {
   const issues = [
     { number: 3, title: STATUS_TITLE },
@@ -333,16 +352,46 @@ test('the gh tracker finds the oldest open status issue the owner opened, on any
   assert.equal(lines[1], 'gh issue view 8 --json isPinned --jq .isPinned');
 });
 
-test("the gh tracker counts only the owner's comments as sent alerts", () => {
-  const comments = [
-    { body: `Spoofed.\n\n${alertMarker('a')}`, author: 'someone-else' },
-    { body: `@owner Real.\n\n${alertMarker('b')}`, author: OWNER },
-  ];
-  const github = ghTracker(
-    () => ok(comments.map((comment) => JSON.stringify(comment)).join('\n')),
-    OWNER
-  );
-  assert.deepEqual(github.comments(3), [`@owner Real.\n\n${alertMarker('b')}`]);
+test("the gh tracker has jq keep only the alert keys in the owner's comments", () => {
+  const programs: string[] = [];
+  const github = ghTracker((_command, commandArguments) => {
+    programs.push(commandArguments.at(-1) ?? '');
+    return ok(JSON.stringify({ count: 2, keys: ['b'] }));
+  }, OWNER);
+  assert.deepEqual(github.alertKeys(3), ['b']);
+  assert.match(programs[0] ?? '', /select\(\.user\.login == "owner"\)/);
+  assert.match(programs[0] ?? '', /match\("<!-- factory-alert: \(\.\+\?\) -->"; "g"\)/);
+});
+
+test('the gh tracker finds a key on the last page of a comment history larger than the output buffer', () => {
+  // spawnSync's default output buffer: one call that printed every body would fail.
+  const outputLimit = 1024 * 1024;
+  const longBody = 'x'.repeat(4096);
+  const history = Array.from({ length: 450 }, (_, index) => ({
+    author: OWNER,
+    body: index === 449 ? `@owner Last.\n\n${alertMarker('on-the-last-page')}` : longBody,
+  }));
+  assert.ok(history.reduce((total, comment) => total + comment.body.length, 0) > outputLimit);
+
+  const pagesRead: number[] = [];
+  const github = ghTracker((_command, commandArguments) => {
+    const page = Number(/[?&]page=(\d+)/.exec(commandArguments[1] ?? '')?.[1]);
+    const perPage = Number(/[?&]per_page=(\d+)/.exec(commandArguments[1] ?? '')?.[1]);
+    pagesRead.push(page);
+    const comments = history.slice((page - 1) * perPage, page * perPage);
+    // What gh prints after the tracker's jq program runs on the page.
+    const output = JSON.stringify({
+      count: comments.length,
+      keys: comments
+        .filter((comment) => comment.author === OWNER)
+        .flatMap((comment) => keysIn(comment.body)),
+    });
+    assert.ok(output.length < outputLimit);
+    return ok(output);
+  }, OWNER);
+
+  assert.deepEqual(github.alertKeys(3), ['on-the-last-page']);
+  assert.deepEqual(pagesRead, [1, 2, 3, 4, 5]);
 });
 
 test("the macOS notifier fails with osascript's status and output", () => {
