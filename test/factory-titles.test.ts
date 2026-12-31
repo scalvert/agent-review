@@ -44,6 +44,7 @@ test('an imperative opening verb is accepted', () => {
     'refactor: focus the parser',
     'fix: set the timeout',
     'fix: reseed the cache',
+    'fix: preseed the cache',
   ]) {
     assert.equal(titleProblem(title), undefined, `title: ${title}`);
   }
@@ -53,12 +54,13 @@ test('a scope that names a path is accepted', () => {
   assert.equal(titleProblem('fix(src/core): preserve review history'), undefined);
 });
 
-test('an irregular past tense opening verb is refused', () => {
+test('a past tense or a declarative opening is refused', () => {
   for (const title of [
     'fix: wrote the run log',
     'feat: made the command',
     'fix: has a check',
     'fix: undid the migration',
+    'fix: new parser handles empty input',
   ]) {
     assert.match(titleProblem(title) ?? '', /which is not an imperative verb/, `title: ${title}`);
   }

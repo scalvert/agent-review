@@ -61,5 +61,7 @@ the signal.
 
 End your final message, after the signal, with the pull request's title alone
 on its last line, such as `<pr-title>feat: add the threads command</pr-title>`. Write it as a
-conventional commit that describes the whole change, not one commit. The
-factory opens a new pull request only under this title.
+conventional commit that describes the whole change, not one commit, and start
+its description with a common verb in its base form, such as "add", "fix",
+"remove" or "update". The factory opens a new pull request only under this
+title.
