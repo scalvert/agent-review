@@ -157,10 +157,22 @@ function template(policy: unknown, policyFile: string): { dir: string; head: str
  */
 export function gitRepo(
   policy: unknown = DEFAULT_POLICY,
-  directory: string = mkdtempSync(path.join(tmpdir(), 'wf-repo-')),
+  directory?: string,
   policyFile = 'ptal.json'
 ): GitRepo {
-  const built = template(policy, policyFile);
+  return copyGitRepo(template(policy, policyFile), directory);
+}
+
+/**
+ * Each test can change its copy without rebuilding the same commits.
+ * @param built The prepared repository and its head.
+ * @param directory Where to copy it, by default a fresh temporary directory.
+ * @returns The copy with its own git adapter and helpers.
+ */
+export function copyGitRepo(
+  built: Pick<GitRepo, 'dir' | 'head'>,
+  directory: string = mkdtempSync(path.join(tmpdir(), 'wf-repo-'))
+): GitRepo {
   cpSync(built.dir, directory, { recursive: true });
   const git = gitIn(directory);
   const write = (file: string, text: string): void => {

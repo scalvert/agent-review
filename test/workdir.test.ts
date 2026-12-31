@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -135,11 +136,12 @@ const git = (directory: string, ...gitArguments: string[]): string =>
   ).trim();
 
 /**
- * A clone of a bare remote, with one commit pushed.
- * @param into The directory to clone into.
- * @returns The clone's directory.
+ * The tests change only the local clone, so they can share one bare remote
+ * and copy the clone instead of pushing the same commit for every case.
+ * @returns A clean clone with one commit on the remote.
  */
-function clone(into: string): string {
+function cleanClone(): string {
+  const into = mkdtempSync(path.join(tmpdir(), 'gc-template-'));
   const remote = mkdtempSync(path.join(tmpdir(), 'gc-remote-'));
   git(remote, 'init', '-q', '--bare', '-b', 'main');
   git(into, 'clone', '-q', remote, 'repo');
@@ -148,6 +150,19 @@ function clone(into: string): string {
   git(directory, 'add', '-A');
   git(directory, 'commit', '-q', '-m', 'one');
   git(directory, 'push', '-q', 'origin', 'HEAD:main');
+  return directory;
+}
+
+const CLEAN_CLONE = cleanClone();
+
+/**
+ * Each case needs its own index, working tree and refs.
+ * @param into The parent directory.
+ * @returns The copy's directory.
+ */
+function clone(into: string): string {
+  const directory = path.join(into, 'repo');
+  cpSync(CLEAN_CLONE, directory, { recursive: true });
   return directory;
 }
 

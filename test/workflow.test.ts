@@ -352,6 +352,7 @@ test('findings without the evidence the policy requires are refused, and nothing
 });
 
 test('a model ID has one slash or more, every segment nonempty', () => {
+  const { review, head } = setup({ version: 1 });
   for (const model of [
     'opus',
     'anthropic/',
@@ -360,14 +361,12 @@ test('a model ID has one slash or more, every segment nonempty', () => {
     'proxy/anthropic/opus/',
     'proxy/anthropic opus',
   ]) {
-    const { review, head } = setup({ version: 1 });
     assert.throws(
       () => review.recordRun({ slot: 'correctness', status: 'ok', model, head, actor: AGENT }),
       refused(WORKFLOW_INVALID),
       `refused: ${model}`
     );
   }
-  const { review, head } = setup({ version: 1 });
   const run = review.recordRun({
     slot: 'correctness',
     status: 'ok',
