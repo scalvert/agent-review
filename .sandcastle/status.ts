@@ -240,20 +240,30 @@ function sendTo(issue: number, alerts: Alert[], options: AlertOptions): void {
   }
 }
 
-/** What reporting a pass needs beyond {@link AlertOptions}. */
-export interface ReportOptions extends AlertOptions {
+/** What reporting a pass needs. */
+export interface ReportOptions {
+  /** GitHub, for the status issue. */
+  tracker: StatusTracker;
+  /** Writes a line to the factory's log. */
+  log: (message: string) => void;
   /** The issues a run was limited to, or none for a full pass. */
   namedIssues: number[];
 }
 
 /**
  * Writes a full pass to the status issue: finds it or opens it, rewrites its
- * body, pins it when GitHub reports it unpinned, and sends the pass's alerts.
- * A run limited to named issues sees only part of the queue, so it leaves the
- * issue alone. Failures are logged, not thrown, because the pass's work is
- * done and the next pass writes the issue again.
+ * body and pins it when GitHub reports it unpinned. A run limited to named
+ * issues sees only part of the queue, so it leaves the issue alone. Failures
+ * are logged, not thrown, because the pass's work is done and the next pass
+ * writes the issue again.
+ *
+ * The body lists the pass's open alerts, but this function sends none of
+ * them. The supervisor raises every alert and tries to send it once on each
+ * of its passes, before it starts the factory's pass. A second attempt here
+ * would show the owner the same notification twice whenever the comment
+ * fails.
  * @param outcome What the pass did.
- * @param options GitHub, the notifier, the owner, the log and the named issues.
+ * @param options GitHub, the log and the named issues.
  */
 export function reportPass(outcome: PassOutcome, options: ReportOptions): void {
   if (options.namedIssues.length > 0) return;
@@ -273,18 +283,11 @@ export function reportPass(outcome: PassOutcome, options: ReportOptions): void {
     log(`Could not write the status issue; the next pass tries again: ${(error as Error).message}`);
     return;
   }
-  if (!issue.pinned) {
-    try {
-      tracker.pin(issue.number);
-    } catch (error) {
-      log(`GitHub did not pin the status issue #${issue.number}; the next pass tries again: ${(error as Error).message}`);
-    }
-  }
-  if (outcome.alerts.length === 0) return;
+  if (issue.pinned) return;
   try {
-    sendTo(issue.number, outcome.alerts, options);
+    tracker.pin(issue.number);
   } catch (error) {
-    log(`Could not read the comments on #${issue.number} to send the pass's alerts; the next pass tries again: ${(error as Error).message}`);
+    log(`GitHub did not pin the status issue #${issue.number}; the next pass tries again: ${(error as Error).message}`);
   }
 }
 
@@ -301,25 +304,21 @@ const COMMENTS_PER_PAGE = 100;
  */
 export function ghTracker(runner: Runner, owner: string): StatusTracker {
   const gh = (ghArguments: string[], action: string) => must(runner("gh", ghArguments), action);
-  // `--paginate` with `--jq` prints one line per item from every page, and `@json` keeps a multi-line body on one line.
-  const records = <T>(endpoint: string, fields: string, action: string) =>
-    gh(["api", "--paginate", endpoint, "--jq", `.[] | {${fields}, author: .user.login} | @json`], action)
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as T & { author: string })
-      .filter((record) => record.author === owner);
   return {
     find: () => {
-      // The issues endpoint lists pull requests too, and only an issue can be the status issue.
-      const issues = records<{ number: number; title: string; pull_request: unknown }>(
-        "repos/{owner}/{repo}/issues?state=open&per_page=100",
-        "number, title, pull_request",
-        "Listing the open issues",
-      ).filter((issue) => issue.title === STATUS_TITLE && !issue.pull_request);
-      const oldest = issues.sort((a, b) => a.number - b.number)[0];
-      if (!oldest) return undefined;
-      const pinned = gh(["issue", "view", String(oldest.number), "--json", "isPinned", "--jq", ".isPinned"], `Reading whether #${oldest.number} is pinned`);
-      return { number: oldest.number, pinned: pinned === "true" };
+      // `--paginate` buffers every page in one call, and the open issues with
+      // their bodies can outgrow the runner's output buffer, so jq prints only
+      // the numbers of the owner's status issues. The issues endpoint lists
+      // pull requests too, and only an issue can be the status issue.
+      const program = `.[] | select(.user.login == ${JSON.stringify(owner)} and .title == ${JSON.stringify(STATUS_TITLE)} and (.pull_request | not)) | .number`;
+      const numbers = gh(["api", "--paginate", "repos/{owner}/{repo}/issues?state=open&per_page=100", "--jq", program], "Listing the open issues")
+        .split("\n")
+        .filter(Boolean)
+        .map(Number);
+      const oldest = numbers.sort((a, b) => a - b)[0];
+      if (oldest === undefined) return undefined;
+      const pinned = gh(["issue", "view", String(oldest), "--json", "isPinned", "--jq", ".isPinned"], `Reading whether #${oldest} is pinned`);
+      return { number: oldest, pinned: pinned === "true" };
     },
     create: (body) => {
       const url = gh(["issue", "create", "--title", STATUS_TITLE, "--body", body], "Opening the status issue");

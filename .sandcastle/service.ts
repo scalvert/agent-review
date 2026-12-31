@@ -453,10 +453,19 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
   const fallback = readCommit(paths.trial);
   const bad = readCommit(paths.bad);
   const openAlerts: Alert[] = [];
-  if (bad && runner("git", ["merge-base", "--is-ancestor", bad, current], inClone).status !== 0) {
-    openAlerts.push(
-      failedVersionAlert(bad, `The factory at ${short(bad)} failed its first pass, so the service runs an earlier version and stays there until main changes .sandcastle/ again.`),
-    );
+  if (bad) {
+    // Status 1 alone means the failed commit is not in the running version's
+    // history. Any other failure, such as a commit Git no longer has, says
+    // nothing about a rollback, so the service logs it instead of alerting.
+    const ancestry = runner("git", ["merge-base", "--is-ancestor", bad, current], inClone);
+    if (ancestry.status === 1) {
+      openAlerts.push(
+        failedVersionAlert(bad, `The factory at ${short(bad)} failed its first pass, so the service runs an earlier version and stays there until main changes .sandcastle/ again.`),
+      );
+    } else if (ancestry.status !== 0) {
+      const detail = (ancestry.stderr || ancestry.stdout).trim();
+      log(`Could not tell whether ${short(bad)}, the version that failed, is in ${short(current)}'s history, so no alert is open for it this pass. git merge-base exited with status ${ancestry.status}${detail ? `: ${detail}` : "."}`);
+    }
   }
   for (const open of openAlerts) options.alert(open);
   // The pass rewrites the status issue, so it gets the open alerts to list

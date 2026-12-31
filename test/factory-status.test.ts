@@ -2,6 +2,7 @@
 // tracker stands in for GitHub, and a fake runner for gh and osascript.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import type { CommandResult } from '../.sandcastle/service.ts';
 import {
   alertMarker,
@@ -158,8 +159,6 @@ test('a full pass opens the status issue when there is none, writes the body and
   reportPass(quiet, {
     namedIssues: [],
     tracker: github.tracker,
-    notify: notifier().notify,
-    owner: OWNER,
     log: (message) => {
       logged.push(message);
     },
@@ -173,8 +172,6 @@ test('a full pass rewrites the existing status issue and leaves a pinned one as 
   reportPass(quiet, {
     namedIssues: [],
     tracker: github.tracker,
-    notify: notifier().notify,
-    owner: OWNER,
     log: () => {},
   });
   assert.deepEqual(github.calls, ['find', 'edit #3']);
@@ -187,8 +184,6 @@ test('a pin that GitHub refuses is logged and tried again on the next pass', () 
   const options = {
     namedIssues: [],
     tracker: github.tracker,
-    notify: notifier().notify,
-    owner: OWNER,
     log: (message: string) => {
       logged.push(message);
     },
@@ -201,23 +196,29 @@ test('a pin that GitHub refuses is logged and tried again on the next pass', () 
 
 test('a run limited to named issues leaves the status issue alone', () => {
   const github = tracker({ issue: { number: 3, pinned: false } });
-  const notification = notifier();
   reportPass(OUTCOME, {
     namedIssues: [12],
     tracker: github.tracker,
-    notify: notification.notify,
-    owner: OWNER,
     log: () => {},
   });
   assert.deepEqual(github.calls, []);
-  assert.deepEqual(notification.shown, []);
+});
+
+test('a full pass lists its open alerts on the status issue and leaves sending them to the supervisor', () => {
+  const github = tracker({ issue: { number: 3, pinned: true } });
+  reportPass(OUTCOME, {
+    namedIssues: [],
+    tracker: github.tracker,
+    log: () => {},
+  });
+  assert.deepEqual(github.calls, ['find', 'edit #3']);
+  assert.match(github.bodies[0] ?? '', /### Open alerts\n\n- The factory at abc1234/);
 });
 
 test('an alert produces a notification and then a comment that mentions the owner and names its key', () => {
   const github = tracker({ issue: { number: 3, pinned: true } });
   const notification = notifier();
-  reportPass(OUTCOME, {
-    namedIssues: [],
+  sendAlerts(OUTCOME.alerts, {
     tracker: github.tracker,
     notify: notification.notify,
     owner: OWNER,
@@ -235,8 +236,6 @@ test('a pass with no alert sends neither a notification nor a comment', () => {
   reportPass(quiet, {
     namedIssues: [],
     tracker: github.tracker,
-    notify: notification.notify,
-    owner: OWNER,
     log: () => {},
   });
   sendAlerts([], {
@@ -331,19 +330,68 @@ test('the factory does not work on its own status issue', () => {
 
 const ok = (stdout = ''): CommandResult => ({ status: 0, stdout, stderr: '' });
 
-test('the gh tracker finds the oldest open status issue the owner opened, on any page', () => {
-  const pages = [
-    { number: 2, title: STATUS_TITLE, pull_request: null, author: 'someone-else' },
-    { number: 5, title: 'Factory status (old notes)', pull_request: null, author: OWNER },
-    { number: 6, title: STATUS_TITLE, pull_request: {}, author: OWNER },
-    { number: 9, title: STATUS_TITLE, pull_request: null, author: OWNER },
-    { number: 8, title: STATUS_TITLE, pull_request: null, author: OWNER },
+// spawnSync's default output buffer. A gh call that printed more would fail.
+const OUTPUT_LIMIT = 1024 * 1024;
+
+/**
+ * Runs a jq program on one page of GitHub's API, as `gh api --jq` does.
+ * @param program The program the tracker passes to `--jq`.
+ * @param page The page's records.
+ * @returns What jq prints, with strings unquoted as gh prints them.
+ */
+function jq(program: string, page: unknown[]): string {
+  const result = spawnSync('jq', ['--raw-output', '--compact-output', program], {
+    input: JSON.stringify(page),
+    encoding: 'utf8',
+    maxBuffer: 64 * OUTPUT_LIMIT,
+  });
+  assert.equal(result.status, 0, `jq failed: ${result.stderr}`);
+  return result.stdout;
+}
+
+/**
+ * Splits records into pages of GitHub's size.
+ * @param records The records, in the order GitHub returns them.
+ * @param size The page size the request asked for.
+ * @returns The pages.
+ */
+const paged = <T>(records: T[], size: number): T[][] =>
+  Array.from({ length: Math.ceil(records.length / size) }, (_, index) =>
+    records.slice(index * size, (index + 1) * size)
+  );
+
+const issueRecord = (number: number, title: string, login: string, isPullRequest = false) => ({
+  number,
+  title,
+  body: 'x'.repeat(4096),
+  user: { login },
+  ...(isPullRequest && { pull_request: { url: 'https://example.invalid' } }),
+});
+
+test('the gh tracker finds the oldest open status issue the owner opened, on any page, when the open issues outgrow the output buffer', () => {
+  const unrelated = Array.from({ length: 400 }, (_, index) =>
+    issueRecord(100 + index, `Unrelated issue ${index}`, OWNER)
+  );
+  const records = [
+    issueRecord(2, STATUS_TITLE, 'someone-else'),
+    issueRecord(5, 'Factory status (old notes)', OWNER),
+    issueRecord(6, STATUS_TITLE, OWNER, true),
+    ...unrelated,
+    issueRecord(9, STATUS_TITLE, OWNER),
+    issueRecord(8, STATUS_TITLE, OWNER),
   ];
+  assert.ok(JSON.stringify(records).length > OUTPUT_LIMIT);
+
   const lines: string[] = [];
   const github = ghTracker((command, commandArguments) => {
     lines.push([command, ...commandArguments].join(' '));
     if (commandArguments[0] === 'api') {
-      return ok(pages.map((page) => JSON.stringify(page)).join('\n'));
+      const program = commandArguments.at(-1) ?? '';
+      const output = paged(records, 100)
+        .map((page) => jq(program, page))
+        .join('');
+      assert.ok(output.length < OUTPUT_LIMIT);
+      return ok(output);
     }
     return ok('false');
   }, OWNER);
@@ -352,45 +400,35 @@ test('the gh tracker finds the oldest open status issue the owner opened, on any
   assert.equal(lines[1], 'gh issue view 8 --json isPinned --jq .isPinned');
 });
 
-test("the gh tracker has jq keep only the alert keys in the owner's comments", () => {
-  const programs: string[] = [];
-  const github = ghTracker((_command, commandArguments) => {
-    programs.push(commandArguments.at(-1) ?? '');
-    return ok(JSON.stringify({ count: 2, keys: ['b'] }));
-  }, OWNER);
-  assert.deepEqual(github.alertKeys(3), ['b']);
-  assert.match(programs[0] ?? '', /select\(\.user\.login == "owner"\)/);
-  assert.match(programs[0] ?? '', /match\("<!-- factory-alert: \(\.\+\?\) -->"; "g"\)/);
-});
-
-test('the gh tracker finds a key on the last page of a comment history larger than the output buffer', () => {
-  // spawnSync's default output buffer: one call that printed every body would fail.
-  const outputLimit = 1024 * 1024;
-  const longBody = 'x'.repeat(4096);
-  const history = Array.from({ length: 450 }, (_, index) => ({
-    author: OWNER,
-    body: index === 449 ? `@owner Last.\n\n${alertMarker('on-the-last-page')}` : longBody,
-  }));
-  assert.ok(history.reduce((total, comment) => total + comment.body.length, 0) > outputLimit);
+test("the gh tracker reads alert keys only from the owner's comments, on every page, when the comments outgrow the output buffer", () => {
+  const history = [
+    { user: { login: OWNER }, body: `@owner First.\n\n${alertMarker('failed-version-abc1234')}` },
+    { user: { login: 'someone-else' }, body: `Not the owner.\n\n${alertMarker('forged-key')}` },
+    { user: { login: OWNER }, body: null },
+    ...Array.from({ length: 446 }, () => ({ user: { login: OWNER }, body: 'x'.repeat(4096) })),
+    {
+      user: { login: OWNER },
+      body: `@owner Two.\n\n${alertMarker('on-the-last-page')}\n${alertMarker('second-key')}`,
+    },
+  ];
+  assert.ok(JSON.stringify(history).length > OUTPUT_LIMIT);
 
   const pagesRead: number[] = [];
   const github = ghTracker((_command, commandArguments) => {
-    const page = Number(/[?&]page=(\d+)/.exec(commandArguments[1] ?? '')?.[1]);
-    const perPage = Number(/[?&]per_page=(\d+)/.exec(commandArguments[1] ?? '')?.[1]);
+    const endpoint = commandArguments[1] ?? '';
+    const page = Number(/[?&]page=(\d+)/.exec(endpoint)?.[1]);
+    const perPage = Number(/[?&]per_page=(\d+)/.exec(endpoint)?.[1]);
     pagesRead.push(page);
-    const comments = history.slice((page - 1) * perPage, page * perPage);
-    // What gh prints after the tracker's jq program runs on the page.
-    const output = JSON.stringify({
-      count: comments.length,
-      keys: comments
-        .filter((comment) => comment.author === OWNER)
-        .flatMap((comment) => keysIn(comment.body)),
-    });
-    assert.ok(output.length < outputLimit);
+    const output = jq(commandArguments.at(-1) ?? '', paged(history, perPage)[page - 1] ?? []);
+    assert.ok(output.length < OUTPUT_LIMIT);
     return ok(output);
   }, OWNER);
 
-  assert.deepEqual(github.alertKeys(3), ['on-the-last-page']);
+  assert.deepEqual(github.alertKeys(3), [
+    'failed-version-abc1234',
+    'on-the-last-page',
+    'second-key',
+  ]);
   assert.deepEqual(pagesRead, [1, 2, 3, 4, 5]);
 });
 

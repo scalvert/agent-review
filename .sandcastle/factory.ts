@@ -17,8 +17,8 @@ import {
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { EDIT_FAILED_EXIT_CODE } from "./descriptions.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
-import { commandRunner, keepAwake, OPEN_ALERTS_VARIABLE, repoName } from "./service.ts";
-import { ghTracker, issuesToWork, macNotifier, openAlertsFrom, passSummary, reportPass, type Alert, type PassOutcome } from "./status.ts";
+import { commandRunner, keepAwake, OPEN_ALERTS_VARIABLE } from "./service.ts";
+import { ghTracker, issuesToWork, openAlertsFrom, passSummary, reportPass, type Alert, type PassOutcome } from "./status.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -69,7 +69,8 @@ import { ghTracker, issuesToWork, macNotifier, openAlertsFrom, passSummary, repo
  * status issue. Every pass ends with a summary of what merged, what waits and
  * what needs a person, because the factory otherwise looks the same whether it
  * is idle or stuck. A full pass also writes that summary to the pinned
- * "Factory status" issue and sends the pass's alerts (`status.ts`).
+ * "Factory status" issue, with the alerts the supervisor holds open
+ * (`status.ts`). The supervisor, not the pass, sends those alerts.
  *
  * After the issues, a full pass takes Dependabot's open pull requests, oldest
  * first, and only the newest one for each dependency (`dependabot.ts`). A patch
@@ -144,7 +145,6 @@ process.on("exit", unlock);
 process.on("SIGINT", () => process.exit(130));
 
 const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
-const repository = repoName(git(["remote", "get-url", "origin"]));
 gh(["label", "create", NEEDS_HUMAN, "--color", "d93f0b", "--force", "--description", "The factory could not finish this; a person decides"]);
 gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--description", "A check that failed and passed on a rerun of the same commit"]);
 
@@ -745,8 +745,6 @@ async function pass() {
   reportPass(outcome, {
     namedIssues: only,
     tracker: ghTracker(commandRunner, owner),
-    notify: macNotifier(commandRunner, `${repository} factory`),
-    owner,
     log: (message) => console.log(message),
   });
 }
