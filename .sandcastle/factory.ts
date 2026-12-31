@@ -17,7 +17,8 @@ import {
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
 import { EDIT_FAILED_EXIT_CODE } from "./descriptions.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
-import { keepAwake } from "./service.ts";
+import { commandRunner, keepAwake, repoName } from "./service.ts";
+import { ghTracker, issuesToWork, macNotifier, passSummary, reportPass, type PassOutcome } from "./status.ts";
 
 /**
  * Turns the owner's open issues into merged pull requests, one at a time.
@@ -64,9 +65,11 @@ import { keepAwake } from "./service.ts";
  *
  * Only issues opened by the repository's owner are eligible, because the
  * agent acts on an issue's text and the repository is public. An issue marked
- * as an owner task, or labeled `needs-human`, is skipped. Every pass ends with
- * a summary of what merged, what waits and what needs a person, because the
- * factory otherwise looks the same whether it is idle or stuck.
+ * as an owner task, or labeled `needs-human`, is skipped, and so is the
+ * status issue. Every pass ends with a summary of what merged, what waits and
+ * what needs a person, because the factory otherwise looks the same whether it
+ * is idle or stuck. A full pass also writes that summary to the pinned
+ * "Factory status" issue and sends the pass's alerts (`status.ts`).
  *
  * After the issues, a full pass takes Dependabot's open pull requests, oldest
  * first, and only the newest one for each dependency (`dependabot.ts`). A patch
@@ -141,6 +144,7 @@ process.on("exit", unlock);
 process.on("SIGINT", () => process.exit(130));
 
 const owner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
+const repository = repoName(git(["remote", "get-url", "origin"]));
 gh(["label", "create", NEEDS_HUMAN, "--color", "d93f0b", "--force", "--description", "The factory could not finish this; a person decides"]);
 gh(["label", "create", FLAKE_LABEL, "--color", "fbca04", "--force", "--description", "A check that failed and passed on a rerun of the same commit"]);
 
@@ -629,9 +633,11 @@ async function updateDependency(pr: DependabotPullRequest): Promise<BuildOutcome
 
 async function pass() {
   const issues = queueOrder(
-    JSON.parse(
-      gh(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,author,labels"]),
-    ) as Issue[],
+    issuesToWork(
+      JSON.parse(
+        gh(["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,author,labels"]),
+      ) as Issue[],
+    ),
   );
   const open = new Set(issues.map((i) => i.number));
   // A pass that threw may have left flakes here, and this pass's issue list already holds them.
@@ -641,10 +647,8 @@ async function pass() {
     ? only.map((n) => issues.find((i) => i.number === n)).filter((i): i is Issue => Boolean(i))
     : issues;
 
-  const merged: number[] = [];
-  const split: string[] = [];
-  const waiting: string[] = [];
-  const stuck: number[] = [];
+  const outcome: PassOutcome = { finishedAt: new Date(), merged: [], split: [], waiting: [], needsHuman: [], alerts: [] };
+  const { merged, split, waiting, needsHuman: stuck } = outcome;
   for (let issue = queue.shift(); issue; issue = queue.shift()) {
     if (issue.author.login !== owner) continue;
     if (/\*\*Owner task|do this one by hand/i.test(issue.body)) continue;
@@ -654,7 +658,7 @@ async function pass() {
     }
     const waitsOn = blockers(issue.body, open);
     if (waitsOn.length > 0) {
-      waiting.push(`#${issue.number} waits on ${waitsOn.map((n) => `#${n}`).join(", ")}`);
+      waiting.push({ item: `#${issue.number}`, on: waitsOn.map((n) => `#${n}`).join(", ") });
       continue;
     }
     // The Mac stays awake through an issue's work, and may sleep between issues and passes.
@@ -670,13 +674,13 @@ async function pass() {
       merged.push(issue.number);
       open.delete(issue.number);
     } else if (result.outcome === "split") {
-      split.push(`#${issue.number} into ${result.pieces.map((n) => `#${n}`).join(", ")}`);
+      split.push({ issue: issue.number, pieces: result.pieces });
       open.delete(issue.number);
       added.push(...result.pieces);
     } else if (result.outcome === "needs-human") {
       stuck.push(issue.number);
     } else {
-      waiting.push(`#${issue.number} waits on its stacked pull request`);
+      waiting.push({ item: `#${issue.number}`, on: "its stacked pull request" });
     }
     // A flake filed during this issue's checks goes ahead of the issues still
     // queued, and the pieces of a split join them in number order, which is
@@ -707,7 +711,7 @@ async function pass() {
         continue;
       }
       if (pr.baseRefName !== "main") {
-        waiting.push(`Dependabot #${pr.number} targets ${pr.baseRefName}, not main`);
+        waiting.push({ item: `Dependabot #${pr.number}`, on: `its base, ${pr.baseRefName}, which is not main` });
         continue;
       }
       const letSleep = keepAwake(spawn, process.pid);
@@ -723,19 +727,22 @@ async function pass() {
       }
       if (outcome === "merged") merged.push(pr.number);
       else if (outcome === "needs-human") stuck.push(pr.number);
-      else waiting.push(`Dependabot #${pr.number} waits for its new head's checks`);
+      else waiting.push({ item: `Dependabot #${pr.number}`, on: "its new head's checks" });
     }
     // A flake filed during a Dependabot pull request's checks waits for the next
     // pass, which puts it first.
     filedFlakes.length = 0;
   }
 
-  const list =(numbers: number[]) => (numbers.length ? numbers.map((n) => `#${n}`).join(", ") : "none");
-  console.log(`\nPass finished at ${new Date().toLocaleString()}.`);
-  console.log(`  Merged: ${list(merged)}`);
-  console.log(`  Split: ${split.length ? split.join("; ") : "none"}`);
-  console.log(`  Waiting: ${waiting.length ? waiting.join("; ") : "none"}`);
-  console.log(`  Needs a person (labeled ${NEEDS_HUMAN}; see each one's last comment): ${list(stuck)}`);
+  outcome.finishedAt = new Date();
+  console.log(`\n${passSummary(outcome)}`);
+  reportPass(outcome, {
+    namedIssues: only,
+    tracker: ghTracker(commandRunner, owner),
+    notify: macNotifier(commandRunner, `${repository} factory`),
+    owner,
+    log: (message) => console.log(message),
+  });
 }
 
 do {

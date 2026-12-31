@@ -29,6 +29,7 @@ import {
   type ListenerProcess,
   type RollupEntry,
 } from '../.sandcastle/checks.ts';
+import type { Alert } from '../.sandcastle/status.ts';
 
 const home = () => mkdtempSync(path.join(tmpdir(), 'factory-home-'));
 const ok = (stdout = ''): CommandResult => ({ status: 0, stdout, stderr: '' });
@@ -413,12 +414,14 @@ test('the service moves only to a main that changed .sandcastle/ and has not fai
 
 // The starting state of a fake clone: the commit checked out, the tip of
 // main, the files that differ between two commits keyed `from..to`, and the
-// factory's exit status at each commit (0 when not listed).
+// factory's exit status at each commit (0 when not listed), and main's
+// history, oldest first, for which commit descends from which.
 interface CloneSetup {
   head: string;
   main: string;
   changed: Record<string, string[]>;
   factoryStatus: Record<string, number>;
+  history?: string[];
 }
 
 /**
@@ -441,6 +444,13 @@ function fakeClone(options: CloneSetup) {
       state.head = checkout[1];
       return ok();
     }
+    const ancestry = /^git merge-base --is-ancestor (\w+) (\w+)$/.exec(line);
+    if (ancestry?.[1] && ancestry[2]) {
+      const history = options.history ?? [];
+      const ancestor = history.indexOf(ancestry[1]);
+      const descendant = history.indexOf(ancestry[2]);
+      return ancestor !== -1 && ancestor <= descendant ? ok() : failed('');
+    }
     const diff = /^git diff --name-only (\w+) (\w+)(?: --.*)?$/.exec(line);
     if (diff) {
       const files = options.changed[`${diff[1]}..${diff[2]}`] ?? [];
@@ -461,7 +471,7 @@ function supervisor(runner: ReturnType<typeof recorder>['runner']) {
   const directory = home();
   const paths = servicePaths(directory, REPOSITORY, path.join(directory, 'factory'));
   mkdirSync(paths.root, { recursive: true });
-  const alerts: string[] = [];
+  const alerts: Alert[] = [];
   const logged: string[] = [];
   return {
     paths,
@@ -470,8 +480,8 @@ function supervisor(runner: ReturnType<typeof recorder>['runner']) {
     options: {
       paths,
       runner,
-      alert: (message: string) => {
-        alerts.push(message);
+      alert: (raised: Alert) => {
+        alerts.push(raised);
       },
       log: (message: string) => {
         logged.push(message);
@@ -520,6 +530,7 @@ test('a factory commit that throws at startup leads to a run on the last good ve
     main: 'broken99',
     changed: { 'good1234..broken99': ['.sandcastle/factory.ts'] },
     factoryStatus: { broken99: 1 },
+    history: ['good1234', 'broken99'],
   });
   const service = supervisor(clone.runner);
   supervisePass(service.options);
@@ -528,8 +539,9 @@ test('a factory commit that throws at startup leads to a run on the last good ve
   supervisePass(service.options);
   assert.equal(clone.state.head, 'good1234');
   assert.equal(service.alerts.length, 1);
+  assert.equal(service.alerts[0]?.key, 'failed-version-broken99');
   assert.match(
-    service.alerts[0] ?? '',
+    service.alerts[0]?.message ?? '',
     /broken9 exited with status 1 during its first pass.*went back to good123/
   );
 
@@ -540,7 +552,40 @@ test('a factory commit that throws at startup leads to a run on the last good ve
     'good1234',
     'the service does not move back to the commit that failed'
   );
-  assert.equal(service.alerts.length, 1);
+  assert.deepEqual(
+    new Set(service.alerts.map((raised) => raised.key)),
+    new Set(['failed-version-broken99'])
+  );
+});
+
+test('the alert for a failed version is raised again on each pass until the service runs a version after it', () => {
+  const clone = fakeClone({
+    head: 'good1234',
+    main: 'broken99',
+    changed: {
+      'good1234..broken99': ['.sandcastle/factory.ts'],
+      'good1234..fixed222': ['.sandcastle/factory.ts'],
+      'broken99..fixed222': ['.sandcastle/factory.ts'],
+    },
+    factoryStatus: { broken99: 1 },
+    history: ['good1234', 'broken99', 'fixed222'],
+  });
+  const service = supervisor(clone.runner);
+  supervisePass(service.options);
+  supervisePass(service.options);
+  supervisePass(service.options);
+  assert.deepEqual(
+    service.alerts.map((raised) => raised.key),
+    ['failed-version-broken99', 'failed-version-broken99'],
+    'the pass after the rollback raises the same alert, so one that failed to send is retried'
+  );
+
+  clone.state.main = 'fixed222';
+  supervisePass(service.options);
+  assert.equal(clone.state.head, 'fixed222');
+  const raisedBefore = service.alerts.length;
+  supervisePass(service.options);
+  assert.equal(service.alerts.length, raisedBefore);
 });
 
 test('after a rollback the service stays on the last good version until main changes .sandcastle/ again', () => {
@@ -565,13 +610,15 @@ test('after a rollback the service stays on the last good version until main cha
   supervisePass(service.options);
   supervisePass(service.options);
   assert.equal(clone.state.head, 'good1234');
-  assert.equal(service.alerts.length, 1);
 
   clone.state.main = 'fixed222';
   supervisePass(service.options);
   assert.equal(clone.state.head, 'fixed222');
   supervisePass(service.options);
-  assert.equal(service.alerts.length, 1);
+  assert.deepEqual(
+    new Set(service.alerts.map((raised) => raised.key)),
+    new Set(['failed-version-broken99'])
+  );
 });
 
 test('a failed pass on a version that already finished one is retried, not rolled back', () => {

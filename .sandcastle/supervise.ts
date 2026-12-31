@@ -1,7 +1,8 @@
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { commandRunner, repoName, servicePaths, supervisePass } from "./service.ts";
+import { commandRunner, must, repoName, servicePaths, supervisePass } from "./service.ts";
+import { ghTracker, macNotifier, sendAlerts, type Alert } from "./status.ts";
 
 /**
  * The process the LaunchAgent keeps alive (`npm run factory:service`). It runs
@@ -23,16 +24,17 @@ const paths = servicePaths(homedir(), repository, path.dirname(realpathSync(proc
 const stamp = () => new Date().toISOString();
 const log = (message: string) => console.log(`${stamp()} ${message}`);
 
-// A macOS notification for now. The status issue (group 6 of the autonomous-factory change) adds a comment.
-const alert = (message: string) => {
-  console.error(`${stamp()} Alert for the owner: ${message}`);
-  commandRunner("osascript", [
-    "-e", "on run argv",
-    "-e", "display notification (item 1 of argv) with title (item 2 of argv)",
-    "-e", "end run",
-    message,
-    `${repository} factory`,
-  ]);
+// Read when the first alert is raised, not at startup, so a network drop
+// while launchd starts the supervisor does not stop it.
+let owner: string | undefined;
+const alert = (raised: Alert) => {
+  try {
+    owner ??= must(commandRunner("gh", ["repo", "view", "--json", "owner", "--jq", ".owner.login"]), "Reading the repository's owner");
+  } catch (error) {
+    log(`Could not send alert ${raised.key} (${raised.message}); the next pass tries again: ${(error as Error).message}`);
+    return;
+  }
+  sendAlerts([raised], { tracker: ghTracker(commandRunner, owner), notify: macNotifier(commandRunner, `${repository} factory`), owner, log });
 };
 
 if (path.basename(paths.clone) !== path.basename(process.cwd()) || !existsSync(paths.plist)) {
