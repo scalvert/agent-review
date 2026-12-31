@@ -48,8 +48,9 @@ export function defaultStateRoot(
   home: string = homedir()
 ): string {
   const explicit = environment.PTAL_STATE_DIR || environment.AGENT_REVIEWS_STATE_DIR;
-  if (explicit) return explicit;
-  return path.join(environment.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ptal');
+  return (
+    explicit || path.join(environment.XDG_STATE_HOME || path.join(home, '.local', 'state'), 'ptal')
+  );
 }
 
 /**
@@ -134,14 +135,15 @@ const subdirectories = (parent: string): string[] =>
  */
 export function listReviews(root: string): ReviewId[] {
   const v2 = path.join(root, 'v2');
-  if (!existsSync(v2)) return [];
-  return subdirectories(v2).flatMap((owner) =>
-    subdirectories(path.join(v2, owner)).flatMap((name) =>
-      subdirectories(path.join(v2, owner, name))
-        .filter((k) => existsSync(path.join(v2, owner, name, k, 'events.jsonl')))
-        .map((k) => ({ repo: `${owner}/${name}`, key: decodeKeyFile(k) }))
-    )
-  );
+  return existsSync(v2)
+    ? subdirectories(v2).flatMap((owner) =>
+        subdirectories(path.join(v2, owner)).flatMap((name) =>
+          subdirectories(path.join(v2, owner, name))
+            .filter((k) => existsSync(path.join(v2, owner, name, k, 'events.jsonl')))
+            .map((k) => ({ repo: `${owner}/${name}`, key: decodeKeyFile(k) }))
+        )
+      )
+    : [];
 }
 
 /**

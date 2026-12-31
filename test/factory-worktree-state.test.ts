@@ -11,7 +11,7 @@ import { CLEAN, reviewWorktreePath, worktreeState } from '../.sandcastle/worktre
  * A repository with one commit, a tracked file and an ignored directory.
  * @returns The repository's path.
  */
-function repo(): string {
+function repository(): string {
   const directory = mkdtempSync(path.join(tmpdir(), 'worktree-state-'));
   const git = (...arguments_: string[]) => execFileSync('git', arguments_, { cwd: directory });
   git('init', '--quiet');
@@ -33,20 +33,20 @@ function repo(): string {
 
 describe('worktreeState', () => {
   it('is clean for a worktree that matches its commit, or that does not exist', () => {
-    const directory = repo();
+    const directory = repository();
     expect(worktreeState(directory)).toBe(CLEAN);
     expect(worktreeState(path.join(directory, 'missing'))).toBe(CLEAN);
   });
 
   it('ignores files that git ignores', () => {
-    const directory = repo();
+    const directory = repository();
     mkdirSync(path.join(directory, 'node_modules'));
     writeFileSync(path.join(directory, 'node_modules', 'package.json'), '{}');
     expect(worktreeState(directory)).toBe(CLEAN);
   });
 
   it('changes when a file is edited, added or removed', () => {
-    const directory = repo();
+    const directory = repository();
     writeFileSync(path.join(directory, 'file.txt'), 'two\n');
     const edited = worktreeState(directory);
     writeFileSync(path.join(directory, 'new.txt'), 'new\n');
@@ -58,7 +58,7 @@ describe('worktreeState', () => {
   });
 
   it('leaves the worktree and its index as they were', () => {
-    const directory = repo();
+    const directory = repository();
     writeFileSync(path.join(directory, 'new.txt'), 'new\n');
     const status = () =>
       execFileSync('git', ['status', '--porcelain'], { cwd: directory, encoding: 'utf8' });

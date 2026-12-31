@@ -87,20 +87,21 @@ const host = (url: string): string | null => {
 /**
  * Flattens a v2 lockfile's nested "dependencies" tree.
  * @param tree The tree, or a subtree.
- * @param prefix The path of the subtree, ending in a slash.
- * @param out Where to put the entries.
+ * @param options The traversal prefix and accumulator.
+ * @param options.prefix The path of the subtree, ending in a slash.
+ * @param options.out Where to put the entries.
  * @returns The entries by path.
  */
 function legacyEntries(
   tree: JsonObject | null | undefined,
-  prefix = '',
-  out: Record<string, JsonObject> = {}
+  { prefix = '', out = {} }: { prefix?: string; out?: Record<string, JsonObject> } = {}
 ): Record<string, JsonObject> {
-  const entries = Object.entries(tree ?? {});
+  if (!tree) return out;
+  const entries = Object.entries(tree);
   for (const [name, entry] of entries) {
     const key = `${prefix}${name}`;
     out[key] = { version: entry.version, resolved: entry.resolved, integrity: entry.integrity };
-    if (entry.dependencies) legacyEntries(entry.dependencies, `${key}/`, out);
+    if (entry.dependencies) legacyEntries(entry.dependencies, { prefix: `${key}/`, out });
   }
   return out;
 }
@@ -176,7 +177,7 @@ const range = (r: unknown): { op: string; version: string } | null => {
 };
 
 // A package.json without its dependency sections.
-const nonDependencyFields = (p: JsonObject | null | undefined): JsonObject =>
+const nonDependencyFields = (p: JsonObject | null | undefined = {}): JsonObject =>
   Object.fromEntries(Object.entries(p ?? {}).filter(([k]) => !SECTIONS.has(k)));
 
 /**

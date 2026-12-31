@@ -168,10 +168,12 @@ export function applyOverrides(
       });
       continue;
     }
-    if (JSON.stringify(after) !== JSON.stringify(before)) {
-      set(policy as unknown as Settings, path, after);
-      applied.push({ path, from: before, to: after, source });
+    if (JSON.stringify(after) === JSON.stringify(before)) {
+      continue;
     }
+
+    set(policy as unknown as Settings, path, after);
+    applied.push({ path, from: before, to: after, source });
   }
   if (weakening.length > 0)
     throw new PolicyError(

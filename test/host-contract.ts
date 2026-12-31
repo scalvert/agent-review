@@ -32,8 +32,9 @@ export function shapeProblems(value: unknown, shape: Shape, where = ''): string[
     return allowed.has(actual) ? [] : [`${name} is ${actual}, not ${shape}`];
   }
   if (Array.isArray(shape)) {
-    if (!Array.isArray(value)) return [`${name} is not a list`];
-    return value.flatMap((item, index) => shapeProblems(item, shape[0], `${name}[${index}]`));
+    return Array.isArray(value)
+      ? value.flatMap((item, index) => shapeProblems(item, shape[0], `${name}[${index}]`))
+      : [`${name} is not a list`];
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     return [`${name} is not an object`];
@@ -41,7 +42,7 @@ export function shapeProblems(value: unknown, shape: Shape, where = ''): string[
     const path = where ? `${where}.${field}` : field;
     return Object.hasOwn(value, field)
       ? shapeProblems((value as Record<string, unknown>)[field], inner, path)
-      : [`${path} is missing`];
+      : `${path} is missing`;
   });
 }
 

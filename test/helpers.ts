@@ -77,7 +77,7 @@ export function hermeticEnvironment(): NodeJS.ProcessEnv {
 /**
  * A git repository, helpers to change it, and the feature head.
  */
-export interface GitRepo {
+export interface GitRepository {
   dir: string;
   git: (...gitArguments: string[]) => string;
   write: (file: string, text: string) => void;
@@ -155,12 +155,12 @@ function template(policy: unknown, policyFile: string): { dir: string; head: str
  * @param policyFile The policy file's name: ptal.json, or the legacy agent-review.json.
  * @returns The repository, helpers to change it, and the feature head.
  */
-export function gitRepo(
+export function gitRepository(
   policy: unknown = DEFAULT_POLICY,
   directory?: string,
   policyFile = 'ptal.json'
-): GitRepo {
-  return copyGitRepo(template(policy, policyFile), directory);
+): GitRepository {
+  return copyGitRepository(template(policy, policyFile), directory);
 }
 
 /**
@@ -169,10 +169,10 @@ export function gitRepo(
  * @param directory Where to copy it, by default a fresh temporary directory.
  * @returns The copy with its own git adapter and helpers.
  */
-export function copyGitRepo(
-  built: Pick<GitRepo, 'dir' | 'head'>,
+export function copyGitRepository(
+  built: Pick<GitRepository, 'dir' | 'head'>,
   directory: string = mkdtempSync(path.join(tmpdir(), 'wf-repo-'))
-): GitRepo {
+): GitRepository {
   cpSync(built.dir, directory, { recursive: true });
   const git = gitIn(directory);
   const write = (file: string, text: string): void => {

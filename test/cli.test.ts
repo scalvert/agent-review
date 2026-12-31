@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { gitRepo, runCli, stateRoot, finding } from './helpers.ts';
+import { gitRepository, runCli, stateRoot, finding } from './helpers.ts';
 
 /**
  * Options for one command: the actor (null for none), and standard input.
@@ -27,13 +27,13 @@ interface RunResult {
 
 /**
  * A runner for the command line against one repository and state root.
- * @param repo The repository to run in.
- * @param repo.dir The repository's directory.
+ * @param repository The repository to run in.
+ * @param repository.dir The repository's directory.
  * @param state The state root.
  * @returns Runs a command, without the developer's own actor.
  */
 function cli(
-  repo: { dir: string },
+  repository: { dir: string },
   state: string
 ): (cliArguments: string[], options?: RunOptions) => RunResult {
   /**
@@ -46,7 +46,14 @@ function cli(
    */
   return (cliArguments, { actor = 'agent:test', input } = {}) => {
     const r = runCli(
-      [...cliArguments, '--state', state, '--cwd', repo.dir, ...(actor ? ['--actor', actor] : [])],
+      [
+        ...cliArguments,
+        '--state',
+        state,
+        '--cwd',
+        repository.dir,
+        ...(actor ? ['--actor', actor] : []),
+      ],
       { input }
     );
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON parsed from the CLI's output
@@ -67,8 +74,8 @@ const byText = (a: unknown, b: unknown): number =>
 const K = ['--repo', 'acme/widgets', '--key', '7'];
 
 test('the full flow on the command line, with a refused step along the way', () => {
-  const repo = gitRepo({ version: 1 });
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1 });
+  const run = cli(repository, stateRoot());
   const directory = mkdtempSync(path.join(tmpdir(), 'cli-'));
   const f1 = path.join(directory, 'f1.json');
   writeFileSync(f1, JSON.stringify([finding(1)]));
@@ -284,8 +291,8 @@ test('the full flow on the command line, with a refused step along the way', () 
 });
 
 test('merge and link take numbers on the command line, and refuse an internal key', () => {
-  const repo = gitRepo({ version: 1 });
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1 });
+  const run = cli(repository, stateRoot());
   const ok = (cliArguments: string[], options?: RunOptions): RunResult => {
     const r = run(cliArguments, options);
     assert.equal(r.status, 0, `${cliArguments.join(' ')}\n${r.stderr}`);
@@ -398,8 +405,8 @@ test('merge and link take numbers on the command line, and refuse an internal ke
 });
 
 test('a person takes over: an agent cannot accept a gap or resolve an escalation, a person can, and the agent resumes', () => {
-  const repo = gitRepo({ version: 1, escalation: { paths: ['ptal.json', 'src/**'] } });
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1, escalation: { paths: ['ptal.json', 'src/**'] } });
+  const run = cli(repository, stateRoot());
   run(['review', 'start', ...K, '--head', 'feature', '--lenses', 'tests']);
   run([
     'review',
@@ -493,12 +500,12 @@ test('a person takes over: an agent cannot accept a gap or resolve an escalation
 });
 
 test('a run against an old commit is refused as stale', () => {
-  const repo = gitRepo({ version: 1 });
-  const run = cli(repo, stateRoot());
-  const old = repo.head;
+  const repository = gitRepository({ version: 1 });
+  const run = cli(repository, stateRoot());
+  const old = repository.head;
   run(['review', 'start', ...K, '--head', 'feature']);
-  repo.write('src/a.js', '9\n');
-  repo.commit('more');
+  repository.write('src/a.js', '9\n');
+  repository.commit('more');
   const r = run([
     'review',
     'run',
@@ -534,8 +541,8 @@ test('a run against an old commit is refused as stale', () => {
 });
 
 test('usage errors exit 2; refused steps exit 1 with JSON', () => {
-  const repo = gitRepo({ version: 1 });
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1 });
+  const run = cli(repository, stateRoot());
   const noActor = run(['review', 'start', ...K], { actor: null });
   assert.equal(noActor.status, 2);
   assert.match(noActor.stderr, /--actor is required/);
@@ -548,9 +555,9 @@ test('usage errors exit 2; refused steps exit 1 with JSON', () => {
 });
 
 test('policy check validates a file and shows the trusted policy', () => {
-  const repo = gitRepo({ version: 1, review: { minReviewers: 2 } });
-  const run = cli(repo, stateRoot());
-  const bad = path.join(repo.dir, 'bad.json');
+  const repository = gitRepository({ version: 1, review: { minReviewers: 2 } });
+  const run = cli(repository, stateRoot());
+  const bad = path.join(repository.dir, 'bad.json');
   writeFileSync(bad, JSON.stringify({ version: 1, review: { minReviewers: 0 } }));
   const r = run(['policy', 'check', '--file', bad], { actor: null });
   assert.equal(r.status, 1);
@@ -566,8 +573,8 @@ test('policy check validates a file and shows the trusted policy', () => {
 });
 
 test('--text gives a person a few lines, not JSON', () => {
-  const repo = gitRepo({ version: 1 });
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1 });
+  const run = cli(repository, stateRoot());
   run(['review', 'start', ...K, '--head', 'feature']);
   run([
     'review',
@@ -606,9 +613,9 @@ test('--text gives a person a few lines, not JSON', () => {
 });
 
 test('a v1 ledger is imported on first read, and one unreadable review does not hide the others', () => {
-  const repo = gitRepo({ version: 1 });
+  const repository = gitRepository({ version: 1 });
   const state = stateRoot();
-  const run = cli(repo, state);
+  const run = cli(repository, state);
   const v1 = path.join(state, 'reviews', 'acme', 'widgets', '3.json');
   mkdirSync(path.join(v1, '..'), { recursive: true });
   writeFileSync(
@@ -659,12 +666,12 @@ test('a v1 ledger is imported on first read, and one unreadable review does not 
 });
 
 test("the default target is the remote's default branch when there is one", () => {
-  const repo = gitRepo({ version: 1 });
-  assert.equal(repo.adapter.defaultTarget(), null, 'no remote');
-  repo.git('update-ref', 'refs/remotes/origin/main', 'main');
-  repo.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
-  assert.equal(repo.adapter.defaultTarget(), 'origin/main');
-  const run = cli(repo, stateRoot());
+  const repository = gitRepository({ version: 1 });
+  assert.equal(repository.adapter.defaultTarget(), null, 'no remote');
+  repository.git('update-ref', 'refs/remotes/origin/main', 'main');
+  repository.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  assert.equal(repository.adapter.defaultTarget(), 'origin/main');
+  const run = cli(repository, stateRoot());
   const s = run(['review', 'start', ...K, '--head', 'feature']);
   assert.equal(s.status, 0, s.stderr);
   assert.equal(

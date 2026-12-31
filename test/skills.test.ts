@@ -66,8 +66,10 @@ function commandTable(): CommandTable {
     .slice(usage.indexOf('Commands:') + 1)
     .filter((line) => line.startsWith('  '))
     .map((line) => line.slice(2, 20).trim());
-  const ownOptions = (name: string): string[] =>
-    flagsIn(help([...name.split(' '), '--help']).match(/^Options: (.*)$/m)?.[1] ?? '');
+  const ownOptions = (name: string): string[] => {
+    const text = help([...name.split(' '), '--help']);
+    return flagsIn(/^Options: (.*)$/m.exec(text)?.[1] ?? '');
+  };
   return Object.fromEntries(names.map((name) => [name, [...common, ...ownOptions(name)]]));
 }
 
@@ -155,7 +157,7 @@ function checkCommand(words: string[], start: number, table: CommandTable): stri
  */
 function checkSpan(code: string, table: CommandTable): string[] {
   const words = code.split(/\s+/).filter(Boolean);
-  const starts = words.flatMap((word, index) => (word === 'ptal' ? [index + 1] : []));
+  const starts = words.flatMap((word, index) => (word === 'ptal' ? index + 1 : []));
   if (starts.length > 0) return starts.flatMap((start) => checkCommand(words, start, table));
   const first = words[0] ?? '';
   if (groupsOf(table).has(first) && /^[a-z][a-z-]*$/.test(words[1] ?? ''))

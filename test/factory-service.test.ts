@@ -13,7 +13,7 @@ import {
   installService,
   keepAwake,
   launchAgentPlist,
-  repoName,
+  repoName as repositoryName,
   servicePath,
   servicePaths,
   shouldUpdate,
@@ -147,12 +147,12 @@ test('the plist starts the service through mise exec in the clone when given mis
 });
 
 test('the service names come from the repository the origin points at', () => {
-  assert.equal(repoName('https://github.com/scalvert/ptal.git'), 'ptal');
-  assert.equal(repoName('git@github.com:scalvert/ptal.git'), 'ptal');
-  assert.equal(repoName('https://github.com/scalvert/castlewatch/\n'), 'castlewatch');
-  assert.equal(repoName('/srv/git/my.repo'), 'my.repo');
-  assert.throws(() => repoName(''), /does not end in a repository name/);
-  assert.throws(() => repoName('git@example.com:'), /does not end in a repository name/);
+  assert.equal(repositoryName('https://github.com/scalvert/ptal.git'), 'ptal');
+  assert.equal(repositoryName('git@github.com:scalvert/ptal.git'), 'ptal');
+  assert.equal(repositoryName('https://github.com/scalvert/castlewatch/\n'), 'castlewatch');
+  assert.equal(repositoryName('/srv/git/my.repo'), 'my.repo');
+  assert.throws(() => repositoryName(''), /does not end in a repository name/);
+  assert.throws(() => repositoryName('git@example.com:'), /does not end in a repository name/);
   const paths = servicePaths('/Users/someone', 'ptal', '/Users/someone/work/ptal-factory');
   assert.equal(paths.label, 'dev.sandcastle.factory.ptal');
   assert.equal(paths.clone, '/Users/someone/work/ptal-factory/clone');

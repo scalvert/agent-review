@@ -11,7 +11,7 @@ import type { HostAdapter, HostRunner } from '../src/adapters/host.ts';
 import { main } from '../src/cli/run.ts';
 import { openReview, type Review } from '../src/index.ts';
 import { graphqlRecordings, recordedGh, type GhCall } from './github-recorded.ts';
-import { finding, gitRepo, stateRoot, type GitRepo } from './helpers.ts';
+import { finding, gitRepository, stateRoot, type GitRepository } from './helpers.ts';
 
 const REPO = 'acme/widgets';
 const KEY = '9';
@@ -57,7 +57,7 @@ function counted(adapter: HostAdapter): CountedHost {
 
 /**
  * Runs one command in process, in the repository, with JSON output.
- * @param repo The repository.
+ * @param repository The repository.
  * @param state The state root.
  * @param cliArguments The command and its options.
  * @param io The host, and stdin.
@@ -66,7 +66,7 @@ function counted(adapter: HostAdapter): CountedHost {
  * @returns The exit code, output and parsed JSON.
  */
 function run(
-  repo: GitRepo,
+  repository: GitRepository,
   state: string,
   cliArguments: string[],
   io: { host: (target: string) => HostAdapter; stdin?: () => string }
@@ -85,7 +85,7 @@ function run(
       '--state',
       state,
       '--cwd',
-      repo.dir,
+      repository.dir,
       '--actor',
       AGENT,
       '--json',
@@ -118,16 +118,22 @@ const mutations = (calls: GhCall[]): GhCall[] =>
  * @returns The repository, its head, the state root and the review.
  */
 function reviewed(policy: unknown = POSTING) {
-  const repo = gitRepo(policy);
-  repo.write(
+  const repository = gitRepository(policy);
+  repository.write(
     'src/app.js',
     ['const a = 1;', 'load(config);', 'read(config);', 'retry();', ''].join('\n')
   );
-  const head = repo.commit('add the app');
+  const head = repository.commit('add the app');
   const state = stateRoot();
   const review = openReview(state, { repo: REPO, key: KEY });
-  review.start({ git: repo.adapter, targetRef: 'main', head, lenses: ['security'], actor: AGENT });
-  return { repo, head, state, review };
+  review.start({
+    git: repository.adapter,
+    targetRef: 'main',
+    head,
+    lenses: ['security'],
+    actor: AGENT,
+  });
+  return { repo: repository, head, state, review };
 }
 
 // Three findings: two on lines the change adds, one on a line it does not.
@@ -213,8 +219,8 @@ function report(review: Review, head: string): void {
 function pullRequestAt(head: string): { gh: HostRunner; calls: GhCall[] } {
   const calls: GhCall[] = [];
   const opened: { path: string; line: number; body: string }[] = [];
-  const gh: HostRunner = (cliArguments, input) => {
-    const request = JSON.parse(input ?? '') as GhCall;
+  const gh: HostRunner = (cliArguments, input = '') => {
+    const request = JSON.parse(input) as GhCall;
     const operation = /^\s*(?:query|mutation)\s+(\w+)/.exec(request.query)?.[1] ?? '';
     calls.push({ ...request, operation });
     const recorded = graphqlRecordings();
@@ -421,8 +427,8 @@ test('addedLines reads the lines a diff adds, by path', () => {
  * @param policy The policy.
  * @returns The repository and state root.
  */
-function setupRepo(policy: unknown = POSTING): { repo: GitRepo; state: string } {
-  return { repo: gitRepo(policy), state: stateRoot() };
+function setupRepository(policy: unknown = POSTING): { repo: GitRepository; state: string } {
+  return { repo: gitRepository(policy), state: stateRoot() };
 }
 
 /**
@@ -448,7 +454,7 @@ const listing = (): Record<string, unknown[]> => {
 
 describe('threads', () => {
   test('threads list prints the unresolved threads, with their comments', () => {
-    const { repo, state } = setupRepo({ version: 1 });
+    const { repo, state } = setupRepository({ version: 1 });
     const { gh } = recordedGh(listing());
     const r = run(repo, state, ['threads', 'list'], counted(githubAdapter({ gh })));
     assert.equal(r.status, 0, r.stderr);
@@ -465,7 +471,7 @@ describe('threads', () => {
   });
 
   test('threads reply sends the text from --body-file, or from stdin with -', () => {
-    const { repo, state } = setupRepo();
+    const { repo, state } = setupRepository();
     const file = replyFile('Fixed in the next commit.\n');
     const fromFile = recordedGh({ ...listing(), ReplyToThread: [graphqlRecordings().reply] });
     const r = run(
@@ -502,7 +508,7 @@ describe('threads', () => {
   });
 
   test('threads resolve resolves the thread', () => {
-    const { repo, state } = setupRepo();
+    const { repo, state } = setupRepository();
     const { gh, calls } = recordedGh({
       ...listing(),
       ResolveThread: [graphqlRecordings().resolve],
@@ -520,7 +526,7 @@ describe('threads', () => {
 
   test('reply and resolve refuse when actions.post is off, and nothing reaches the host', () => {
     // No policy file: the default policy, which leaves posting off.
-    const { repo, state } = setupRepo(null);
+    const { repo, state } = setupRepository(null);
     const file = replyFile('text');
     for (const command of [
       ['threads', 'reply', '--thread', 'T1', '--body-file', file],
@@ -541,7 +547,7 @@ describe('threads', () => {
   });
 
   test('a thread that moved on since it was read is not answered', () => {
-    const { repo, state } = setupRepo();
+    const { repo, state } = setupRepository();
     for (const command of [
       ['threads', 'reply', '--thread', 'PRRT_kwDOAAABc1', '--body-file', '-'],
       ['threads', 'resolve', '--thread', 'PRRT_kwDOAAABc1'],
@@ -559,7 +565,7 @@ describe('threads', () => {
   });
 
   test('a thread that is not on the change is refused', () => {
-    const { repo, state } = setupRepo();
+    const { repo, state } = setupRepository();
     const { gh, calls } = recordedGh(listing());
     const r = run(
       repo,
@@ -573,7 +579,7 @@ describe('threads', () => {
   });
 
   test('usage errors: a bad --expect-comments, an empty reply, a missing thread', () => {
-    const { repo, state } = setupRepo();
+    const { repo, state } = setupRepository();
     const host = counted(githubAdapter({ gh: recordedGh({}).gh }));
     const bad = run(
       repo,

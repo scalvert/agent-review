@@ -17,7 +17,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { Command, CommanderError, type Option, type ParseOptionsResult } from 'commander';
-import { gitAdapter, repoWorkState, type LocalGit } from '../adapters/git.ts';
+import { gitAdapter, repositoryWorkState, type LocalGit } from '../adapters/git.ts';
 import { errorCode } from '../core/store/errors.ts';
 import type {
   Eligibility,
@@ -644,8 +644,9 @@ const COMMANDS: Record<string, CommandSpec> = {
       // Removing files changes state, so it needs an actor; a dry run does not.
       const actor = o.apply ? h.actor() : null;
       const plan = gcPlan(o, h);
-      if (!o.apply) return { applied: false, ...plan };
-      return { applied: true, actor, ...applyGc(h.root(), plan, { checkRepo: repoWorkState }) };
+      return o.apply
+        ? { applied: true, actor, ...applyGc(h.root(), plan, { checkRepo: repositoryWorkState }) }
+        : { applied: false, ...plan };
     },
     // The whole result is printed either way; a directory that could not be
     // removed makes the run fail after it.
@@ -763,7 +764,12 @@ function gcPlan(o: Options, h: Helpers): GcPlan {
   const hostState = o.offline
     ? () => null
     : (reference: ReviewId) => host.changeState({ repo: reference.repo, key: reference.key });
-  return planGc(h.root(), { idleDays, repo: o.repo ?? null, hostState, checkRepo: repoWorkState });
+  return planGc(h.root(), {
+    idleDays,
+    repo: o.repo ?? null,
+    hostState,
+    checkRepo: repositoryWorkState,
+  });
 }
 /**
  * The number of comments --expect-comments says a thread has, if given.

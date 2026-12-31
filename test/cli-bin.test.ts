@@ -11,7 +11,7 @@ import path from 'node:path';
 import { createBintastic, type BintasticProject } from 'bintastic';
 import { localFacts, openReview } from '../src/index.ts';
 import { npmDependencyChanges } from '../src/adapters/npm.ts';
-import { CLI, STRIP_TYPES, finding, gitRepo, runCli } from './helpers.ts';
+import { CLI, STRIP_TYPES, finding, gitRepository, runCli } from './helpers.ts';
 
 const { setupProject, teardownProject, runBin } = createBintastic({ binPath: CLI });
 
@@ -23,7 +23,7 @@ const DEFAULT_POLICY = { version: 1 };
 // This test's project, and the repository and state root its commands use.
 const current = {} as {
   project: BintasticProject;
-  repo: ReturnType<typeof gitRepo>;
+  repo: ReturnType<typeof gitRepository>;
   state: string;
 };
 
@@ -42,8 +42,11 @@ afterEach(() => {
  * @param name The repository's directory under the project.
  * @returns The repository.
  */
-function useRepo(policy: unknown = DEFAULT_POLICY, name = 'repo'): ReturnType<typeof gitRepo> {
-  current.repo = gitRepo(policy, path.join(current.project.baseDir, name));
+function useRepository(
+  policy: unknown = DEFAULT_POLICY,
+  name = 'repo'
+): ReturnType<typeof gitRepository> {
+  current.repo = gitRepository(policy, path.join(current.project.baseDir, name));
   return current.repo;
 }
 
@@ -84,14 +87,12 @@ interface RunOptions {
  * Runs the bin with exactly these arguments, without the developer's own
  * PTAL_ACTOR or AGENT_REVIEW_ACTOR.
  * @param cliArguments The arguments.
- * @param input Standard input, if any.
  * @returns The exit code and normalized output.
  */
-async function bin(cliArguments: string[], input?: string): Promise<Ran> {
+async function bin(cliArguments: string[]): Promise<Ran> {
   const r = await runBin(...cliArguments, {
     nodeOptions: STRIP_TYPES,
     env: { PTAL_ACTOR: undefined, AGENT_REVIEW_ACTOR: undefined },
-    ...(input !== undefined && { input }),
   });
   return {
     exitCode: r.exitCode,
@@ -294,7 +295,7 @@ describe('help and usage', () => {
 
 describe('usage errors exit 2 with the reason on stderr', () => {
   beforeEach(() => {
-    useRepo();
+    useRepository();
   });
 
   test('a missing actor', async () => {
@@ -356,7 +357,7 @@ describe('usage errors exit 2 with the reason on stderr', () => {
 
 describe('each command', () => {
   beforeEach(() => {
-    useRepo();
+    useRepository();
   });
 
   test('the review flow, from start to a disposed finding', async () => {
@@ -420,7 +421,7 @@ describe('each command', () => {
   });
 
   test('a person accepts a gap and resolves an escalation', async () => {
-    useRepo({ version: 1, escalation: { paths: ['src/**'] } }, 'escalated');
+    useRepository({ version: 1, escalation: { paths: ['src/**'] } }, 'escalated');
     await ok(['review', 'start', ...K, '--head', 'feature', '--lenses', 'tests']);
     await runSlot('correctness', MODEL_A);
     const failed = ['--status', 'failed', '--reason', 'timed out', '--head', 'feature'];
@@ -438,14 +439,14 @@ describe('each command', () => {
     const policy: unknown = JSON.parse(
       readFileSync(new URL('../examples/dependabot-patch.json', import.meta.url), 'utf8')
     );
-    const repo = useRepo(policy, 'deps');
-    repo.git('checkout', '-q', 'main');
+    const repository = useRepository(policy, 'deps');
+    repository.git('checkout', '-q', 'main');
     const lock = (version: string): void => {
-      repo.write(
+      repository.write(
         'package.json',
         JSON.stringify({ name: 'w', dependencies: { lodash: `^${version}` } })
       );
-      repo.write(
+      repository.write(
         'package-lock.json',
         JSON.stringify({
           lockfileVersion: 3,
@@ -454,10 +455,10 @@ describe('each command', () => {
       );
     };
     lock('4.17.20');
-    repo.commit('deps');
-    repo.git('checkout', '-q', '-b', 'dependabot/npm/lodash');
+    repository.commit('deps');
+    repository.git('checkout', '-q', '-b', 'dependabot/npm/lodash');
     lock('4.17.21');
-    const head = repo.commit('bump lodash');
+    const head = repository.commit('bump lodash');
     const at = ['--head', head];
     await ok(['review', 'start', ...K, '--target', 'main', ...at]);
     await ok([
@@ -503,7 +504,7 @@ describe('each command', () => {
 
     const round = openReview(current.state, { repo: 'acme/widgets', key: '7' }).read().rounds[1];
     if (round === undefined) throw new Error('round 1 is missing');
-    const local = localFacts({ git: repo.adapter, round, targetRef: 'main', head });
+    const local = localFacts({ git: repository.adapter, round, targetRef: 'main', head });
     const bot = 'dependabot[bot]';
     const factsFile = path.join(current.project.baseDir, 'facts.json');
     writeFileSync(
@@ -523,7 +524,7 @@ describe('each command', () => {
         },
         approvals: { count: 0, required: 0 },
         branchProtection: { known: true, satisfied: true },
-        dependencyChanges: npmDependencyChanges(repo.adapter, local.mergeBase, head),
+        dependencyChanges: npmDependencyChanges(repository.adapter, local.mergeBase, head),
       })
     );
     const facts = ['--facts', factsFile];
@@ -566,7 +567,7 @@ describe('each command', () => {
 
 describe('a refused step exits 1 with its reason', () => {
   beforeEach(async () => {
-    useRepo();
+    useRepository();
     await ok(['review', 'start', ...K, '--head', 'feature']);
   });
 

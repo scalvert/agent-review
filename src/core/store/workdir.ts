@@ -355,13 +355,12 @@ export function scanWorkdir(directory: string): WorkdirScan {
       const p = path.join(d, entry.name);
       // An entry that vanished since the directory was read is skipped.
       const st = lstatOrNull(p);
-      if (st) {
-        // Some file systems report no block count.
-        const blocks = st.blocks as number | null | undefined;
-        bytes += blocks == null ? st.size : blocks * 512;
-        if (st.mtimeMs > newestMs) newestMs = st.mtimeMs;
-        if (st.isDirectory()) stack.push(p);
-      }
+      if (!st) continue;
+      // Some file systems report no block count.
+      const blocks = st.blocks as number | null | undefined;
+      bytes += blocks == null ? st.size : blocks * 512;
+      if (st.mtimeMs > newestMs) newestMs = st.mtimeMs;
+      if (st.isDirectory()) stack.push(p);
     }
   }
   return { bytes, newestMs, repos, unreadable };

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import type { GitAdapter } from '../core/git.ts';
-import type { RepoProblem } from '../core/workflow/workdirs.ts';
+import type { RepositoryProblem } from '../core/workflow/workdirs.ts';
 
 /**
  * What a failed child process said: its stderr, else the error's message.
@@ -28,14 +28,14 @@ export function processOutput(error: unknown): unknown {
  * @param directory The repository's directory.
  * @returns The reasons to keep it; empty when nothing would be lost.
  */
-export function repoWorkState(directory: string): RepoProblem[] {
+export function repositoryWorkState(directory: string): RepositoryProblem[] {
   const git = (gitArguments: string[]): string =>
     execFileSync('git', ['--no-optional-locks', '-C', directory, ...gitArguments], {
       encoding: 'utf8',
       maxBuffer: 64 << 20,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-  const reasons: RepoProblem[] = [];
+  const reasons: RepositoryProblem[] = [];
   try {
     const changed = git(['status', '--porcelain', '--untracked-files=normal'])
       .split('\n')
@@ -131,11 +131,10 @@ export function addedLines(diff: string): Map<string, Set<number>> {
       continue;
     }
     const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (hunk && current) {
-      const start = Number(hunk[1]);
-      const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-      for (let n = start; n < start + count; n += 1) current.add(n);
-    }
+    if (!hunk || !current) continue;
+    const start = Number(hunk[1]);
+    const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
+    for (let n = start; n < start + count; n += 1) current.add(n);
   }
   return lines;
 }

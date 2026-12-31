@@ -43,9 +43,9 @@ import { STRIP_TYPES } from './helpers.ts';
 const FIXTURE = new URL('fixtures/append.ts', import.meta.url).pathname;
 const REF = { repo: 'acme/widgets', key: 'feat/x' };
 const root = (): string => mkdtempSync(path.join(tmpdir(), 'store-'));
-const event = (n: number, actor = 'agent:test'): EventInput => ({
+const event = (n: number): EventInput => ({
   type: 'test.wrote',
-  actor,
+  actor: 'agent:test',
   data: { n },
 });
 
@@ -252,13 +252,11 @@ test('the snapshot is a cache: missing, stale or from another reducer version, i
 /**
  * Appends one event from a separate process.
  * @param r The state root.
- * @param n The event's value.
  * @param timeoutMs How long the writer waits for the lock.
  * @returns The writer's exit status and output.
  */
 function writer(
   r: string,
-  n: number,
   timeoutMs?: number
 ): Promise<{ status: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
@@ -268,7 +266,7 @@ function writer(
       r,
       REF.repo,
       REF.key,
-      String(n),
+      '1',
       ...(timeoutMs ? [String(timeoutMs)] : []),
     ]);
     let out = '';
@@ -343,7 +341,7 @@ test('a held lock: the writer fails with store/busy and writes nothing', async (
   const { lock, dir } = reviewPaths(r, REF);
   mkdirSync(dir, { recursive: true });
   writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'test' }));
-  const result = await writer(r, 1, 200);
+  const result = await writer(r, 200);
   assert.equal(result.status, 1);
   assert.equal(JSON.parse(result.err).code, BUSY);
   assert.equal(openLog(r, REF).read().seq, 0);
@@ -355,7 +353,7 @@ test('a held lock: the writer waits, then commits once the lock is released', as
   const { lock, dir } = reviewPaths(r, REF);
   mkdirSync(dir, { recursive: true });
   writeFileSync(lock, JSON.stringify({ pid: process.pid, token: 'test' }));
-  const pending = writer(r, 1);
+  const pending = writer(r);
   await new Promise((done) => setTimeout(done, 300));
   assert.equal(openLog(r, REF).read().seq, 0);
   rmSync(lock);

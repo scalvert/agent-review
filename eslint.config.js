@@ -30,6 +30,9 @@ export default [
       'unicorn/no-null': 'off',
       // ChangeRef is the host adapter type's name in the OpenSpec design.
       'unicorn/name-replacements': ['error', { allowList: { ChangeRef: true } }],
+      // jsdoc/check-alignment (from jsdoc.configs['flat/recommended']) requires
+      // leading `*` prefixes on JSDoc comments, which conflicts with this rule.
+      'unicorn/no-asterisk-prefix-in-documentation-comments': 'off',
     },
   },
   {

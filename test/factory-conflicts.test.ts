@@ -26,14 +26,16 @@ const TABLE = [
   '',
 ].join('\n');
 
+const FIRST_ROW = '| `npm run lint` | Lints the code. |';
+const SECOND_ROW = '| `npm run typecheck` | Type-checks the code. |';
+
 /**
  * A repository whose main and pull request branch each change the commands
  * table in `AGENTS.md` after a shared first commit.
- * @param mainRow The row main adds after the last one.
  * @param branchRow The row the pull request adds after the last one, or undefined to change another file.
  * @returns The repository and its branches' heads.
  */
-function divergedHistory(mainRow: string, branchRow: string | undefined) {
+function divergedHistory(branchRow: string | undefined) {
   const directory = mkdtempSync(path.join(tmpdir(), 'factory-conflicts-'));
   const git = (...gitArguments: string[]) =>
     execFileSync('git', gitArguments, { cwd: directory, encoding: 'utf8' }).trim();
@@ -54,47 +56,44 @@ function divergedHistory(mainRow: string, branchRow: string | undefined) {
       ? commit('README.md', 'Read me.\n', 'Add a readme')
       : commit('AGENTS.md', `${TABLE}${branchRow}\n`, 'Add a row from the second issue');
   git('checkout', '--quiet', 'main');
-  const main = commit('AGENTS.md', `${TABLE}${mainRow}\n`, 'Add a row from the first issue');
+  const main = commit('AGENTS.md', `${TABLE}${FIRST_ROW}\n`, 'Add a row from the first issue');
   return { directory, git, main, branch };
 }
 
-const FIRST_ROW = '| `npm run lint` | Lints the code. |';
-const SECOND_ROW = '| `npm run typecheck` | Type-checks the code. |';
-
 test('a branch that is behind main but does not conflict is rebased onto main', () => {
-  const repo = divergedHistory(FIRST_ROW, undefined);
+  const repository = divergedHistory(undefined);
 
-  const update = rebaseOnto(repo.directory, repo.branch, 'main');
+  const update = rebaseOnto(repository.directory, repository.branch, 'main');
 
   assert.equal(update.outcome, 'rebased');
   const head = (update as Extract<BranchUpdate, { outcome: 'rebased' }>).head;
-  assert.equal(repo.git('merge-base', '--is-ancestor', repo.main, head), '');
-  assert.match(repo.git('show', `${head}:AGENTS.md`), /npm run lint/);
-  assert.equal(repo.git('show', `${head}:README.md`), 'Read me.');
+  assert.equal(repository.git('merge-base', '--is-ancestor', repository.main, head), '');
+  assert.match(repository.git('show', `${head}:AGENTS.md`), /npm run lint/);
+  assert.equal(repository.git('show', `${head}:README.md`), 'Read me.');
 });
 
 test('a branch that already holds main needs no rebase', () => {
-  const repo = divergedHistory(FIRST_ROW, undefined);
-  repo.git('checkout', '--quiet', 'issue-2');
-  repo.git('rebase', '--quiet', 'main');
+  const repository = divergedHistory(undefined);
+  repository.git('checkout', '--quiet', 'issue-2');
+  repository.git('rebase', '--quiet', 'main');
 
-  assert.deepEqual(rebaseOnto(repo.directory, repo.git('rev-parse', 'HEAD'), 'main'), {
+  assert.deepEqual(rebaseOnto(repository.directory, repository.git('rev-parse', 'HEAD'), 'main'), {
     outcome: 'current',
   });
 });
 
 test('a branch that edits the same table rows as main names the conflicting file and stays as it was', () => {
-  const repo = divergedHistory(FIRST_ROW, SECOND_ROW);
+  const repository = divergedHistory(SECOND_ROW);
 
-  const update = rebaseOnto(repo.directory, repo.branch, 'main');
+  const update = rebaseOnto(repository.directory, repository.branch, 'main');
 
   assert.deepEqual(update, { outcome: 'conflict', files: ['AGENTS.md'] });
-  assert.equal(repo.git('rev-parse', 'issue-2'), repo.branch);
+  assert.equal(repository.git('rev-parse', 'issue-2'), repository.branch);
   assert.equal(
-    readFileSync(path.join(repo.directory, 'AGENTS.md'), 'utf8'),
+    readFileSync(path.join(repository.directory, 'AGENTS.md'), 'utf8'),
     `${TABLE}${FIRST_ROW}\n`
   );
-  assert.equal(repo.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1);
+  assert.equal(repository.git('worktree', 'list', '--porcelain').match(/^worktree /gm)?.length, 1);
 });
 
 /**

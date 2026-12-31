@@ -263,14 +263,14 @@ export function next(state: ReviewState): Next {
     for (const f of findings) {
       // Every finding here has been verified: verify is empty.
       const v = f.decisions['finding-verification'] as DecisionRecord[];
-      const confirmed =
+      const isConfirmed =
         v.every((x) => x.label === 'confirmed') &&
         Math.min(...v.map((x) => x.probability)) >= policy.thresholds.report;
       // A disputed finding goes to a person, who needs its severity and
       // origin to see what it would block. It is triaged too, in case the
       // person says it is real.
       const isDisputed = new Set(v.map((x) => x.label)).size > 1;
-      if (!confirmed && !isDisputed) continue;
+      if (!isConfirmed && !isDisputed) continue;
       const kinds = (['finding-severity', 'finding-origin', 'finding-triage'] as const).filter(
         (k) => !f.decisions[k]?.length
       );

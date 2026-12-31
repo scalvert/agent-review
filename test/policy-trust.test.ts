@@ -16,13 +16,13 @@ import {
 } from '../src/index.ts';
 import type { PolicyError } from '../src/index.ts';
 import { gitAdapter } from '../src/adapters/git.ts';
-import type { GitRepo } from './helpers.ts';
+import type { GitRepository } from './helpers.ts';
 
 /**
  * An empty git repository on main, with helpers to change it.
  * @returns The repository and its helpers.
  */
-function repo(): Omit<GitRepo, 'head'> {
+function repository(): Omit<GitRepository, 'head'> {
   const directory = mkdtempSync(path.join(tmpdir(), 'trust-'));
   const git = (...gitArguments: string[]): string =>
     execFileSync(
@@ -56,7 +56,7 @@ function repo(): Omit<GitRepo, 'head'> {
 const policy = (object: unknown): string => `${JSON.stringify(object, null, 2)}\n`;
 
 test("a change that weakens the policy is reviewed under the target branch's policy, and goes to a person", () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1, independence: { minFamilies: 2 } }));
   r.commit('policy');
   r.git('checkout', '-q', '-b', 'weaken');
@@ -77,7 +77,7 @@ test("a change that weakens the policy is reviewed under the target branch's pol
 });
 
 test('deleting the policy file does not remove it from the review', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1, review: { minDepth: 'deep' } }));
   r.commit('policy');
   r.git('checkout', '-q', '-b', 'delete');
@@ -90,7 +90,7 @@ test('deleting the policy file does not remove it from the review', () => {
 });
 
 test('a policy tightened on the target after the change branched still applies', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1 }));
   r.commit('loose policy');
   r.git('checkout', '-q', '-b', 'feature');
@@ -114,7 +114,7 @@ test('a policy tightened on the target after the change branched still applies',
 });
 
 test('an unchanged policy needs no person, and no file means the safe defaults', () => {
-  const r = repo();
+  const r = repository();
   r.write('README.md', 'hi\n');
   r.commit('no policy');
   r.git('checkout', '-q', '-b', 'docs');
@@ -128,7 +128,7 @@ test('an unchanged policy needs no person, and no file means the safe defaults',
 });
 
 test('an invalid policy on the target branch is an error, not a fallback to defaults', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', '{ not json');
   const head = r.commit('broken policy');
   assert.throws(
@@ -144,7 +144,7 @@ test('an invalid policy on the target branch is an error, not a fallback to defa
 });
 
 test('an invalid policy proposed by the change is reported, and the trusted one still applies', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1 }));
   r.commit('policy');
   r.git('checkout', '-q', '-b', 'bad');
@@ -157,7 +157,7 @@ test('an invalid policy proposed by the change is reported, and the trusted one 
 });
 
 test('a repository that has not migrated: agent-review.json is read, with a warning to run ptal migrate', () => {
-  const r = repo();
+  const r = repository();
   r.write('agent-review.json', policy({ version: 1, review: { minReviewers: 3 } }));
   r.commit('legacy policy');
   r.git('checkout', '-q', '-b', 'feature');
@@ -180,7 +180,7 @@ test('a repository that has not migrated: agent-review.json is read, with a warn
 });
 
 test('with both policy files, ptal.json is trusted and agent-review.json is ignored, with a warning', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1, review: { minReviewers: 2 } }));
   r.write('agent-review.json', policy({ version: 1, review: { minReviewers: 5 } }));
   const head = r.commit('both');
@@ -204,7 +204,7 @@ test('with both policy files, ptal.json is trusted and agent-review.json is igno
 });
 
 test('with only ptal.json there is no warning', () => {
-  const r = repo();
+  const r = repository();
   r.write('ptal.json', policy({ version: 1 }));
   const head = r.commit('policy');
   const warned: string[] = [];
@@ -221,7 +221,7 @@ test('with only ptal.json there is no warning', () => {
 });
 
 test('a change that renames agent-review.json to ptal.json goes to a person', () => {
-  const r = repo();
+  const r = repository();
   r.write('agent-review.json', policy({ version: 1 }));
   r.commit('legacy policy');
   r.git('checkout', '-q', '-b', 'migrate');
@@ -238,7 +238,7 @@ test('a change that renames agent-review.json to ptal.json goes to a person', ()
 });
 
 test('a change that adds ptal.json beside agent-review.json goes to a person', () => {
-  const r = repo();
+  const r = repository();
   r.write('agent-review.json', policy({ version: 1, review: { minReviewers: 3 } }));
   r.commit('legacy policy');
   r.git('checkout', '-q', '-b', 'shadow');
@@ -250,7 +250,7 @@ test('a change that adds ptal.json beside agent-review.json goes to a person', (
 });
 
 test('the git adapter: unknown refs fail, absent files are null, changed paths come back unquoted', () => {
-  const r = repo();
+  const r = repository();
   r.write('a.txt', '1\n');
   const base = r.commit('a');
   r.write('src/auth/café.js', '1\n');

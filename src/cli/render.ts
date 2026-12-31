@@ -113,13 +113,14 @@ export function renderNext(n: Next): string {
  * @returns The text.
  */
 export function renderInbox(items: InboxItem[]): string {
-  if (items.length === 0) return 'Nothing needs you.';
-  return items
-    .map(
-      (item) =>
-        `${item.repo} ${item.key}: ${item.ask}${item.escalation ? ` (${item.escalation})` : ''}`
-    )
-    .join('\n');
+  return items.length === 0
+    ? 'Nothing needs you.'
+    : items
+        .map(
+          (item) =>
+            `${item.repo} ${item.key}: ${item.ask}${item.escalation ? ` (${item.escalation})` : ''}`
+        )
+        .join('\n');
 }
 
 /**

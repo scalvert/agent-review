@@ -141,8 +141,8 @@ export function readUserHostConfig(file: string): UserHostConfig | null {
   if (raw.host !== undefined) errors.push(...validateHostSettings(raw.host, 'host'));
   if (raw.hosts !== undefined) {
     if (isObject(raw.hosts)) {
-      for (const [repo, settings] of Object.entries(raw.hosts))
-        errors.push(...validateHostSettings(settings, `hosts.${repo}`));
+      for (const [repository, settings] of Object.entries(raw.hosts))
+        errors.push(...validateHostSettings(settings, `hosts.${repository}`));
     } else errors.push({ path: 'hosts', message: 'must be an object keyed by owner/name' });
   }
   if (errors.length > 0) throw new HostError(HOST_CONFIG, `${file}: invalid host settings`, errors);
@@ -187,7 +187,7 @@ export interface PolicyHost {
  */
 export function resolveHost({
   remote,
-  repo = null,
+  repo: repository = null,
   user = null,
   userPath = '~/.config/ptal/config.json',
   policy = null,
@@ -208,8 +208,8 @@ export function resolveHost({
   const layers: [HostSettings | null | undefined, string][] = [];
   if (user) {
     layers.push([user.host, `host in ${user.path}`]);
-    if (repo && Object.hasOwn(user.hosts, repo))
-      layers.push([user.hosts[repo], `hosts.${repo} in ${user.path}`]);
+    if (repository && Object.hasOwn(user.hosts, repository))
+      layers.push([user.hosts[repository], `hosts.${repository} in ${user.path}`]);
   }
   if (policy) layers.push([policy.host, `host in ${policy.source}`]);
   for (const [settings, from] of layers) {
@@ -353,7 +353,7 @@ export interface HostGit extends GitReader {
 export function chooseHost({
   git,
   targetRef,
-  repo = null,
+  repo: repository = null,
   environment = process.env,
   home = homedir(),
   warn,
@@ -382,5 +382,5 @@ export function chooseHost({
     const at = t.source.commit ? ` at ${t.source.commit.slice(0, 12)}` : '';
     policy = { host: t.policy.host ?? null, source: `${t.source.path ?? POLICY_FILE}${at}` };
   }
-  return resolveHost({ remote, repo, user, userPath, policy });
+  return resolveHost({ remote, repo: repository, user, userPath, policy });
 }

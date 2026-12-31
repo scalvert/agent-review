@@ -51,10 +51,10 @@ export function recordedGh(script: Record<string, unknown[]>): {
 } {
   const queues = new Map(Object.entries(script).map(([name, list]) => [name, [...list]]));
   const calls: GhCall[] = [];
-  const gh: HostRunner = (cliArguments, input) => {
+  const gh: HostRunner = (cliArguments, input = '') => {
     if (cliArguments.join(' ') !== 'api graphql --input -')
       throw new Error(`unexpected gh ${cliArguments.join(' ')}`);
-    const request = JSON.parse(input ?? '') as {
+    const request = JSON.parse(input) as {
       query: string;
       variables: Record<string, unknown>;
     };

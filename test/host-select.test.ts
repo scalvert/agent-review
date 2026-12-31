@@ -28,7 +28,7 @@ import {
 } from '../src/cli/host.ts';
 import { POLICY_INVALID } from '../src/index.ts';
 import type { HostSettings, PolicyError } from '../src/index.ts';
-import { gitRepo, hermeticEnvironment, runCli, stateRoot } from './helpers.ts';
+import { gitRepository, hermeticEnvironment, runCli, stateRoot } from './helpers.ts';
 
 const TIP = 'a'.repeat(40);
 const USER_PATH = '/home/me/.config/ptal/config.json';
@@ -81,13 +81,13 @@ test('the user configuration wins over the remote', () => {
   assert.equal(chosen.source, `host in ${USER_PATH}`);
 
   // The per-repository entry wins over the user's host for every repository.
-  const perRepo = resolveHost({
+  const perRepository = resolveHost({
     remote: 'git@github.com:team/app.git',
     repo: 'team/app',
     user: user({ kind: 'github' }, { 'team/app': { kind: 'gitlab' } }),
   });
-  assert.equal(perRepo.kind, 'gitlab');
-  assert.equal(perRepo.source, `hosts.team/app in ${USER_PATH}`);
+  assert.equal(perRepository.kind, 'gitlab');
+  assert.equal(perRepository.source, `hosts.team/app in ${USER_PATH}`);
   // Another repository's entry does not apply.
   const other = resolveHost({
     remote: 'git@github.com:team/app.git',
@@ -357,8 +357,8 @@ test('chooseHost reads the remote, the user configuration and the policy at the 
 });
 
 test('eligibility check --pr refuses before calling a host it cannot choose or reach', () => {
-  const repo = gitRepo();
-  repo.git('remote', 'add', 'origin', 'git@gitlab.example.com:team/app.git');
+  const repository = gitRepository();
+  repository.git('remote', 'add', 'origin', 'git@gitlab.example.com:team/app.git');
   const eligibility = () => {
     // The user's own configuration must not change what this test sees.
     const r = runCli(
@@ -377,7 +377,7 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
         '--state',
         stateRoot(),
         '--cwd',
-        repo.dir,
+        repository.dir,
       ],
       { environment: { ...hermeticEnvironment(), XDG_CONFIG_HOME: temporary() } }
     );
@@ -391,12 +391,12 @@ test('eligibility check --pr refuses before calling a host it cannot choose or r
 
   // The trusted policy settles the host. Its CLI, named so that it cannot
   // be on the path, is checked before anything calls GitLab.
-  repo.git('checkout', '-q', 'main');
-  repo.write(
+  repository.git('checkout', '-q', 'main');
+  repository.write(
     'ptal.json',
     JSON.stringify({ version: 1, host: { kind: 'gitlab', cli: 'glab-not-installed-for-test' } })
   );
-  repo.commit('name the host');
+  repository.commit('name the host');
   const gitlab = eligibility();
   assert.equal(gitlab.status, 1);
   assert.equal(gitlab.error.code, HOST_CLI_MISSING);

@@ -14,7 +14,7 @@ export type VersionChange = 'patch' | 'minor' | 'major' | 'none' | 'other';
  * @param to The version after.
  * @returns How the version moved.
  */
-export function versionChange(from: unknown, to: unknown): VersionChange {
+export function versionChange(from: unknown = '', to: unknown = ''): VersionChange {
   const a = VERSION.exec(String(from ?? ''));
   const b = VERSION.exec(String(to ?? ''));
   if (!a || !b) return 'other';

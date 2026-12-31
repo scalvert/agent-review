@@ -12,13 +12,15 @@ import {
   type FlakeIssue,
 } from '../.sandcastle/flakes.ts';
 
+const ESC = '\u{1B}';
+
 // FAIL lines as Vitest 5 prints them in CI: coloured, because GitHub Actions
 // sets CI, and ending with the test's file and, after a retry, the attempt.
 const LOG = [
   'test (22)\tRun tests\t2026-12-26T10:00:01Z  ✓ test/policy.test.ts (12 tests) 40ms',
-  'test (22)\tRun tests\t2026-12-26T10:00:02Z \u{1B}[41m\u{1B}[1m FAIL \u{1B}[22m\u{1B}[49m test/store.test.ts > the store keeps events in order\u{1B}[2m [ test/store.test.ts ]\u{1B}[22m',
+  `test (22)\tRun tests\t2026-12-26T10:00:02Z ${ESC}[41m${ESC}[1m FAIL ${ESC}[22m${ESC}[49m test/store.test.ts > the store keeps events in order${ESC}[2m [ test/store.test.ts ]${ESC}[22m`,
   'test (22)\tRun tests\t2026-12-26T10:00:02Z AssertionError: expected 2 to equal 1',
-  'test (22)\tRun tests\t2026-12-26T10:00:03Z \u{1B}[41m\u{1B}[1m FAIL \u{1B}[22m\u{1B}[49m test/store.test.ts > the store keeps events in order\u{1B}[2m (2 times in 1st retry)\u{1B}[22m\u{1B}[2m [ test/store.test.ts ]\u{1B}[22m',
+  `test (22)\tRun tests\t2026-12-26T10:00:03Z ${ESC}[41m${ESC}[1m FAIL ${ESC}[22m${ESC}[49m test/store.test.ts > the store keeps events in order${ESC}[2m (2 times in 1st retry)${ESC}[22m${ESC}[2m [ test/store.test.ts ]${ESC}[22m`,
   'test (22)\tRun tests\t2026-12-26T10:00:03Z Process completed with exit code 1.',
 ].join('\n');
 
@@ -134,13 +136,13 @@ test('a flake issue is named for the check when the log names no test', () => {
 test('a flake issue holds no shell expression for the implementer to refuse', () => {
   const issue = flakeIssue({
     checks: ['test'],
-    log: '  FAIL  test/a.test.ts > prints !`date`\n\u{1B}[31mred\u{1B}[39m',
+    log: `  FAIL  test/a.test.ts > prints !\`date\`\n${ESC}[31mred${ESC}[39m`,
     commit: 'abc',
     pullRequest: 5,
   });
   assert.ok(!issue.title.includes('!`'));
   assert.ok(!issue.body.includes('!`'));
-  assert.ok(!issue.body.includes('\u{1B}['));
+  assert.ok(!issue.body.includes(`${ESC}[`));
 });
 
 test('a pass with an older feature issue and a newer flake issue implements the flake first', () => {
