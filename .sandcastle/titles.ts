@@ -36,7 +36,8 @@ export function readPullRequestTitle(message: string): string | undefined {
  * person form such as "adds" or a gerund such as "adding". It catches only
  * these clear forms and leaves the rest to the reviewer, because a wider rule
  * would refuse valid verbs such as "address", "focus" or "bring".
- * @param word The description's first word, in lowercase letters only.
+ * @param word The description's first word, or its part after the last
+ *   hyphen, in lowercase letters only.
  * @returns How the word reads as a statement, or undefined when it may be an
  *   imperative.
  */
@@ -47,7 +48,7 @@ function declarativeForm(word: string): string | undefined {
   if (word.endsWith("ed") && !word.endsWith("eed") && !VERBS_ENDING_IN_ED.includes(word)) {
     return `starts with "${word}", a past tense`;
   }
-  if (/[^aisuy]s$/.test(word)) {
+  if (/[^aisu]s$/.test(word)) {
     return `starts with "${word}", a third person form`;
   }
   if (word.endsWith("ing") && /[aeiouy]/.test(word.slice(0, -3))) {
@@ -89,8 +90,11 @@ export function titleProblem(title: string | undefined): string | undefined {
   if (!/^[a-z]/.test(description)) {
     return `the title "${title}" has a description that does not start with a lowercase letter.`;
   }
-  const firstWord = (description.split(/\s/, 1)[0] ?? "").replace(/[^a-z]/g, "");
-  const form = declarativeForm(firstWord);
+  // A compound verb such as "re-embed" takes its tense from the part after the
+  // last hyphen, so the check reads "embed" rather than "reembed".
+  const firstWord = description.split(/\s/, 1)[0] ?? "";
+  const verb = (firstWord.split("-").at(-1) ?? "").replace(/[^a-z]/g, "");
+  const form = declarativeForm(verb);
   if (form !== undefined) {
     return `the title "${title}" has a description that ${form}, not an imperative such as "add".`;
   }

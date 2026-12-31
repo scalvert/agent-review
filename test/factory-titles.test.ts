@@ -16,6 +16,8 @@ test('a conventional title in the final message is read and accepted', () => {
     'perf: embed the schema',
     'fix: address the reviewer finding',
     'feat: bring back the threads command',
+    'fix: re-embed the schema after generation',
+    'fix: replay the commits in order',
   ]) {
     const title = readPullRequestTitle(finalMessage(`<pr-title>${expected}</pr-title>`, ''));
     assert.equal(title, expected);
@@ -64,6 +66,8 @@ test('a description that reads as a statement rather than an imperative is refus
     ['feat: added the threads command', /"added", a past tense/],
     ['feat: adds the threads command', /"adds", a third person form/],
     ['fix: fixes the parser', /"fixes", a third person form/],
+    ['fix: replays the commits in order', /"replays", a third person form/],
+    ['fix: re-embedded the schema', /"embedded", a past tense/],
     ['feat: adding the threads command', /"adding", a gerund/],
   ];
   for (const [title, reason] of refused) {
