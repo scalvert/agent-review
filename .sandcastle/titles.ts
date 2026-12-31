@@ -39,22 +39,28 @@ export function readPullRequestTitle(message: string): string | undefined {
 }
 
 // Imperative verbs that the endings below would otherwise read as past tense.
-const IMPERATIVE_EXCEPTIONS = new Set(["embed", "shed", "shred", "wed"]);
+const IMPERATIVE_EXCEPTIONS = new Set(["embed"]);
 
-// A verb ending in "ed" reads as past tense ("added"), and one ending in a
-// single "s" as the third person ("adds"). Verbs such as "proceed", "pass" and
-// "focus" end the same way and are still imperative, so the check leaves the
-// endings "eed", "ss" and "us" alone.
+const VOWEL = /[aeiouy]/;
+
+// A verb ending in "ed" reads as past tense ("added"), one ending in "ing" as
+// a participle ("adding") and one ending in a single "s" as the third person
+// ("adds"). Short verbs such as "shed" and "bring" end the same way, but the
+// letters before their ending hold no vowel, so they cannot be a stem of their
+// own. Verbs such as "proceed", "pass", "focus" and "alias" are still
+// imperative, so the check leaves the endings "eed", "ss", "us", "is" and "as"
+// alone.
 function isNotImperative(word: string): boolean {
   if (IMPERATIVE_EXCEPTIONS.has(word)) {
     return false;
   }
-  const pastTense = word.endsWith("ed") && !word.endsWith("eed");
-  const thirdPerson = word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us");
-  return pastTense || thirdPerson;
+  const pastTense = word.endsWith("ed") && !word.endsWith("eed") && VOWEL.test(word.slice(0, -2));
+  const participle = word.endsWith("ing") && VOWEL.test(word.slice(0, -3));
+  const thirdPerson = word.endsWith("s") && !["ss", "us", "is", "as"].some((ending) => word.endsWith(ending));
+  return pastTense || participle || thirdPerson;
 }
 
-const CONVENTIONAL_TITLE = new RegExp(String.raw`^(${CONVENTIONAL_TYPES.join("|")})(\([a-z0-9-]+\))?: (.+)$`);
+const CONVENTIONAL_TITLE = new RegExp(String.raw`^(${CONVENTIONAL_TYPES.join("|")})(\([^()\s]+\))?: (.+)$`);
 
 /**
  * Checks a title against the conventional commit form in the craft rules: a
@@ -87,7 +93,7 @@ export function titleProblem(title: string | undefined): string | undefined {
   }
   const firstWord = description.split(" ")[0] ?? "";
   if (isNotImperative(firstWord)) {
-    return `the title "${title}" starts its description with "${firstWord}". Use the imperative, such as "add" rather than "added" or "adds".`;
+    return `the title "${title}" starts its description with "${firstWord}". Use the imperative, such as "add" rather than "added", "adding" or "adds".`;
   }
   return undefined;
 }

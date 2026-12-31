@@ -16,6 +16,7 @@ test('a conventional title at the end of the final message is read and accepted'
 
   assert.equal(title, 'feat(cli): add the threads command');
   assert.equal(titleProblem('feat(cli): add the threads command'), undefined);
+  assert.equal(titleProblem('fix(cli/parser): accept empty input'), undefined);
 });
 
 test('a missing title and titles that are not conventional commits are refused with a reason', () => {
@@ -36,7 +37,11 @@ test('a missing title and titles that are not conventional commits are refused w
 
   assert.match(titleProblem('feat: added the threads command') ?? '', /imperative, such as "add"/);
   assert.match(titleProblem('feat: adds the threads command') ?? '', /imperative, such as "add"/);
+  assert.match(titleProblem('feat: adding a command') ?? '', /imperative, such as "add"/);
+  assert.equal(titleProblem('fix: alias the old command'), undefined);
+  assert.equal(titleProblem('fix: bring back the old flag'), undefined);
   assert.equal(titleProblem('fix: shred temporary credentials'), undefined);
+  assert.equal(titleProblem('fix: shed the stale lock'), undefined);
   assert.equal(titleProblem('fix: embed the schema'), undefined);
   assert.equal(titleProblem('chore: proceed after a failed fetch'), undefined);
   assert.equal(titleProblem('fix: pass the scope to the reviewer'), undefined);
