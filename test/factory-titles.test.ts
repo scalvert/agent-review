@@ -42,7 +42,11 @@ test('a missing title and titles that are not conventional commits are refused w
   assert.equal(titleProblem('fix: bring back the old flag'), undefined);
   assert.equal(titleProblem('fix: shred temporary credentials'), undefined);
   assert.equal(titleProblem('fix: shed the stale lock'), undefined);
+  assert.match(titleProblem('feat: built the threads command') ?? '', /imperative, such as "add"/);
+  assert.match(titleProblem('fix: rewrote the parser') ?? '', /imperative, such as "add"/);
   assert.equal(titleProblem('fix: embed the schema'), undefined);
+  assert.equal(titleProblem('fix: unembed the schema'), undefined);
+  assert.equal(titleProblem('fix: set the scope'), undefined);
   assert.equal(titleProblem('chore: proceed after a failed fetch'), undefined);
   assert.equal(titleProblem('fix: pass the scope to the reviewer'), undefined);
   assert.equal(titleProblem('fix: focus the first finding'), undefined);

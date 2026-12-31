@@ -41,6 +41,30 @@ export function readPullRequestTitle(message: string): string | undefined {
 // Imperative verbs that the endings below would otherwise read as past tense.
 const IMPERATIVE_EXCEPTIONS = new Set(["embed"]);
 
+// Past forms that no ending gives away. Forms that are also a base verb, such
+// as "set", "put", "read" and "found", stay out, because "set the scope" is
+// imperative.
+const IRREGULAR_PAST_FORMS = new Set([
+  "became", "been", "began", "begun", "bent", "bled", "bought", "broke", "broken", "brought",
+  "built", "came", "caught", "chose", "chosen", "crept", "dealt", "did", "done", "drawn",
+  "drew", "driven", "drove", "dug", "fed", "fell", "fallen", "felt", "fled", "flew", "flown",
+  "forgot", "forgotten", "froze", "frozen", "gave", "given", "gone", "got", "gotten", "grew",
+  "grown", "had", "held", "hid", "hidden", "kept", "knew", "known", "laid", "led", "lost",
+  "made", "meant", "met", "paid", "ran", "rang", "rode", "said", "sang", "sent", "shook",
+  "shown", "slept", "sold", "sought", "sped", "spent", "spoke", "spoken", "stole", "stood",
+  "struck", "stuck", "swept", "taken", "taught", "thought", "threw", "thrown", "told", "took",
+  "understood", "was", "went", "were", "woke", "won", "wore", "wrote", "written",
+]);
+
+// A prefix leaves the verb's form as it was, so "unembed" is imperative like
+// "embed" and "rebuilt" is past tense like "built".
+const VERB_PREFIXES = ["dis", "mis", "out", "over", "pre", "re", "un", "under"];
+
+function withoutPrefix(word: string): string {
+  const prefix = VERB_PREFIXES.find((candidate) => word.startsWith(candidate) && word.length > candidate.length + 2);
+  return prefix ? word.slice(prefix.length) : word;
+}
+
 const VOWEL = /[aeiouy]/;
 
 // A verb ending in "ed" reads as past tense ("added"), one ending in "ing" as
@@ -51,7 +75,11 @@ const VOWEL = /[aeiouy]/;
 // imperative, so the check leaves the endings "eed", "ss", "us", "is" and "as"
 // alone.
 function isNotImperative(word: string): boolean {
-  if (IMPERATIVE_EXCEPTIONS.has(word)) {
+  const stem = withoutPrefix(word);
+  if (IRREGULAR_PAST_FORMS.has(word) || IRREGULAR_PAST_FORMS.has(stem)) {
+    return true;
+  }
+  if (IMPERATIVE_EXCEPTIONS.has(word) || IMPERATIVE_EXCEPTIONS.has(stem)) {
     return false;
   }
   const pastTense = word.endsWith("ed") && !word.endsWith("eed") && VOWEL.test(word.slice(0, -2));
