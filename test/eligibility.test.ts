@@ -87,7 +87,21 @@ function dependencyBump(policy: unknown) {
   };
 }
 
-const DEFAULT_BUMP = dependencyBump(POLICY);
+const defaultBumpCache = new Map<string, ReturnType<typeof dependencyBump>>();
+
+/**
+ * Memoizes the default dependency bump so filtered runs that never touch git
+ * do not pay to build it during test collection.
+ * @returns The shared default dependency bump fixture.
+ */
+function defaultBump() {
+  let cached = defaultBumpCache.get('default');
+  if (!cached) {
+    cached = dependencyBump(POLICY);
+    defaultBumpCache.set('default', cached);
+  }
+  return cached;
+}
 
 /**
  * A completed, deps-patch review of a lockfile bump, and the facts that make
@@ -99,7 +113,7 @@ const DEFAULT_BUMP = dependencyBump(POLICY);
  * @returns The repository, the review and its state, the facts, and the head.
  */
 function eligibleCase({
-  bump = DEFAULT_BUMP,
+  bump = defaultBump(),
   finding = null,
   classify = { category: 'deps-patch', probability: 0.95 },
 }: {

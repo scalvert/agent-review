@@ -153,7 +153,7 @@ function cleanClone(): string {
   return directory;
 }
 
-const CLEAN_CLONE = cleanClone();
+const cleanCloneCache = new Map<string, string>();
 
 /**
  * Each case needs its own index, working tree and refs.
@@ -161,8 +161,13 @@ const CLEAN_CLONE = cleanClone();
  * @returns The copy's directory.
  */
 function clone(into: string): string {
+  let templateDirectory = cleanCloneCache.get('default');
+  if (!templateDirectory) {
+    templateDirectory = cleanClone();
+    cleanCloneCache.set('default', templateDirectory);
+  }
   const directory = path.join(into, 'repo');
-  cpSync(CLEAN_CLONE, directory, { recursive: true });
+  cpSync(templateDirectory, directory, { recursive: true });
   return directory;
 }
 
