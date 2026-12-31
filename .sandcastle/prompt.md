@@ -68,3 +68,10 @@ the factory reads the update from it.
 When the issue's "Done when" line is true and everything is committed, output
 <promise>COMPLETE</promise>. If you are blocked, explain why and do not output
 the signal.
+
+End your final message with the pull request's title in a `pr-title` XML tag,
+on a line of its own, such as `<pr-title>feat: add the threads command</pr-title>`.
+Write it as a conventional commit, as the craft rules' "Commits" section
+describes, that covers the whole change rather than the last fix. The factory
+opens a new pull request under this title, and refuses to open one when the
+title is missing or out of that form.

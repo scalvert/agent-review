@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "@ai-hero/sandcastle";
 import { applyDescribeStep, applyPostPushDescription, runStep } from "./descriptions.ts";
+import { readPullRequestTitle, titleProblem } from "./titles.ts";
 import { runInSeatbelt } from "./logins.ts";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 
@@ -319,6 +320,23 @@ if (rebaseMode) {
   }
 }
 
+// A new pull request takes the implementer's title, which a squash merge makes
+// the commit on main. A title out of form stops the run here, before the push,
+// so nothing reaches GitHub.
+let newPullRequestTitle = "";
+if (!open[0]) {
+  const title = readPullRequestTitle(messages.at(-1) ?? "");
+  const problem = titleProblem(title);
+  if (title === undefined || problem !== undefined) {
+    console.error(
+      `No pull request opened: ${problem} End the final message with a conventional title such as ` +
+        `<pr-title>feat: add the threads command</pr-title>. Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`,
+    );
+    process.exit(1);
+  }
+  newPullRequestTitle = title;
+}
+
 // No force, except over the head a rebase replaced: a branch that diverged
 // from its remote otherwise fails here, with git's reason.
 const lease = replacedHead ? [`--force-with-lease=${result.branch}:${replacedHead}`] : [];
@@ -345,7 +363,7 @@ if (open[0]) {
     "--head",
     result.branch,
     "--title",
-    task.title,
+    newPullRequestTitle,
     "--body",
     [
       `Closes #${issueNumber}`,
