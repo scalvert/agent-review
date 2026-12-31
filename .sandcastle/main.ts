@@ -22,9 +22,9 @@ import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts"
  * when the run does not land. When the agent
  * signals completion with at least one commit, this script checks the branch,
  * pushes it, and opens a pull request that closes the issue, or updates the one
- * already open. When the agent ends with a `<pr-description>` block and the
+ * already open. When the agent's output holds a `<pr-description>` tag and the
  * pull request is already open, this script replaces its description with the
- * block, after the push or, for a run with no commits, instead of the checks
+ * tag's text, after the push or, for a run with no commits, instead of the checks
  * and the push. The agent never pushes or opens the PR itself. Run it from a
  * shell where `gh` is logged in to the account that owns the repo: the issue is
  * read, and the PR is opened, here on the host, so the sandbox needs no token.
@@ -235,7 +235,7 @@ writeFileSync(`.sandcastle/logs/summary-${task.subject}.md`, messages.at(-1) ?? 
 const step = runStep({
   completionSignaled: result.completionSignal !== undefined,
   commits: result.commits.length,
-  finalMessage: messages.at(-1) ?? "",
+  output: result.stdout,
   issue: issueNumber,
   mayDescribe: !pullRequestMode && !rebaseMode,
   mayCommitNothing: pullRequestMode,

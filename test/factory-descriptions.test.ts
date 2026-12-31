@@ -1,5 +1,5 @@
 // How the factory reads a new pull request description from the implementer's
-// final message, and when it edits the pull request, pushes or refuses.
+// output, and when it edits the pull request, pushes or refuses.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
@@ -10,12 +10,12 @@ import {
 
 const PULL_REQUEST_URL = 'https://github.com/owner/repo/pull/110';
 
-const finalMessage = (...lines: string[]) => [...lines, '<promise>COMPLETE</promise>'].join('\n');
+const agentOutput = (...lines: string[]) => [...lines, '<promise>COMPLETE</promise>'].join('\n');
 
 const reviewPass = (message: string, commits = 0) => ({
   completionSignaled: true,
   commits,
-  finalMessage: message,
+  output: message,
   issue: 107,
   mayDescribe: true,
   mayCommitNothing: false,
@@ -40,7 +40,7 @@ function applyToOpenPullRequest(step: ReturnType<typeof runStep>) {
 test('a description from a run with no commits replaces the open pull request body', () => {
   const step = runStep(
     reviewPass(
-      finalMessage(
+      agentOutput(
         'Both findings are about the description, so I changed no code.',
         '',
         '<pr-description>',
@@ -65,7 +65,7 @@ test('a description from a run with no commits replaces the open pull request bo
 test('a description that does not close the issue gets a closing line', () => {
   const step = runStep(
     reviewPass(
-      finalMessage('<pr-description>', 'The flake came from rounding.', '</pr-description>')
+      agentOutput('<pr-description>', 'The flake came from rounding.', '</pr-description>')
     )
   );
 
@@ -76,45 +76,43 @@ test('a description that does not close the issue gets a closing line', () => {
 
 test('a description closing a different issue with a longer number still gets a closing line', () => {
   const step = runStep(
-    reviewPass(finalMessage('<pr-description>', 'Fixes #1070', '</pr-description>'))
+    reviewPass(agentOutput('<pr-description>', 'Fixes #1070', '</pr-description>'))
   );
 
   assert.equal(step.action, 'describe');
   assert.equal(step.action === 'describe' && step.body, 'Fixes #1070\n\nCloses #107');
 });
 
-test('a closing keyword quoted in inline code or a fenced block still gets a closing line', () => {
+test('a closing keyword other than the exact closing line still gets a closing line', () => {
   const inline = runStep(
     reviewPass(
-      finalMessage('<pr-description>', 'The template prints `Closes #107`.', '</pr-description>')
+      agentOutput('<pr-description>', 'The template prints `Closes #107`.', '</pr-description>')
     )
   );
-  const fenced = runStep(
-    reviewPass(
-      finalMessage(
-        '<pr-description>',
-        'Example output:',
-        '```markdown',
-        'Closes #107',
-        '```',
-        '</pr-description>'
-      )
-    )
+  const fixes = runStep(
+    reviewPass(agentOutput('<pr-description>', 'Fixes #107', '</pr-description>'))
   );
 
   assert.equal(
     inline.action === 'describe' && inline.body,
     'The template prints `Closes #107`.\n\nCloses #107'
   );
-  assert.equal(
-    fenced.action === 'describe' && fenced.body,
-    'Example output:\n```markdown\nCloses #107\n```\n\nCloses #107'
+  assert.equal(fixes.action === 'describe' && fixes.body, 'Fixes #107\n\nCloses #107');
+});
+
+test('a description whose closing line differs only in case keeps its own line', () => {
+  const step = runStep(
+    reviewPass(
+      agentOutput('<pr-description>', 'The cause.', '', 'closes #107', '</pr-description>')
+    )
   );
+
+  assert.equal(step.action === 'describe' && step.body, 'The cause.\n\ncloses #107');
 });
 
 test('a run with commits and a description publishes the branch and then sets the body', () => {
   const step = runStep(
-    reviewPass(finalMessage('<pr-description>', 'Clamp the idle days.', '</pr-description>'), 2)
+    reviewPass(agentOutput('<pr-description>', 'Clamp the idle days.', '</pr-description>'), 2)
   );
 
   assert.equal(step.action, 'publish');
@@ -124,18 +122,18 @@ test('a run with commits and a description publishes the branch and then sets th
 });
 
 test('a run with commits and no description publishes the branch and leaves the body', () => {
-  const step = runStep(reviewPass(finalMessage('I fixed both findings.'), 1));
+  const step = runStep(reviewPass(agentOutput('I fixed both findings.'), 1));
 
   assert.deepEqual(step, { action: 'publish', body: undefined });
   assert.deepEqual(applyToOpenPullRequest(step), []);
 });
 
 test('a run with no commits and no description is refused', () => {
-  const step = runStep(reviewPass(finalMessage('The description needs a new cause line.')));
+  const step = runStep(reviewPass(agentOutput('The description needs a new cause line.')));
 
   assert.deepEqual(step, {
     action: 'refuse',
-    reason: '0 commit(s) and no <pr-description> block, completion signaled.',
+    reason: '0 commit(s) and no <pr-description> tag, completion signaled.',
   });
 });
 
@@ -149,7 +147,7 @@ test('a run with no completion signal is refused even with a description', () =>
 });
 
 test('a description on a run that may not describe, such as a rebase, is ignored', () => {
-  const message = finalMessage('<pr-description>', 'Replayed onto main.', '</pr-description>');
+  const message = agentOutput('<pr-description>', 'Replayed onto main.', '</pr-description>');
 
   assert.deepEqual(runStep({ ...reviewPass(message), mayDescribe: false }), {
     action: 'refuse',
@@ -163,7 +161,7 @@ test('a description on a run that may not describe, such as a rebase, is ignored
 
 test('a Dependabot run with no commits still publishes and keeps the body', () => {
   const step = runStep({
-    ...reviewPass(finalMessage('<pr-description>', 'Bump eslint.', '</pr-description>')),
+    ...reviewPass(agentOutput('<pr-description>', 'Bump eslint.', '</pr-description>')),
     mayDescribe: false,
     mayCommitNothing: true,
   });
@@ -182,26 +180,20 @@ test('a description with no open pull request is not set, with a reason', () => 
   assert.deepEqual(edits, []);
 });
 
-test('only a block whose tags stand alone on their lines is the description', () => {
-  assert.equal(
-    readPullRequestDescription(
-      'Write it between <pr-description> and </pr-description> lines.\n<promise>COMPLETE</promise>'
-    ),
-    undefined
-  );
+test('the last tag in the output is the description, as Sandcastle reads a tag', () => {
+  const output = [
+    'Iteration 1: <pr-description>A draft.</pr-description>',
+    'Iteration 3:',
+    '<pr-description>',
+    '  - Keeps its list.',
+    '</pr-description>',
+    '<promise>COMPLETE</promise>',
+  ].join('\n');
+
+  assert.equal(readPullRequestDescription(output), '- Keeps its list.');
+});
+
+test('an empty or unclosed tag gives no description', () => {
   assert.equal(readPullRequestDescription('<pr-description>\n  \n</pr-description>'), undefined);
-  assert.equal(
-    readPullRequestDescription(
-      [
-        '<pr-description>',
-        'A draft.',
-        '</pr-description>',
-        'On second thought:',
-        '  <pr-description>  ',
-        '  - Keeps its indented list.',
-        '</pr-description>',
-      ].join('\n')
-    ),
-    '- Keeps its indented list.'
-  );
+  assert.equal(readPullRequestDescription('<pr-description>\nThe cause.'), undefined);
 });
