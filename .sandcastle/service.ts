@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { Alert } from "./status.ts";
 
 /**
  * The factory as a macOS login service. `install.ts` and `supervise.ts` are
@@ -14,11 +15,18 @@ import path from "node:path";
 export const FACTORY_SCRIPT = ".sandcastle/factory.ts";
 
 /**
+ * The environment variable through which the supervisor hands its open
+ * alerts, as a JSON list, to the factory's pass, which lists them on the
+ * status issue.
+ */
+export const OPEN_ALERTS_VARIABLE = "FACTORY_OPEN_ALERTS";
+
+/**
  * Files whose change means the running supervisor is out of date. The
  * supervisor loads them once, so it exits after a good pass of a version that
  * changed them, and launchd starts it again on the new code.
  */
-export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts"];
+export const SUPERVISOR_FILES = [".sandcastle/supervise.ts", ".sandcastle/service.ts", ".sandcastle/status.ts"];
 
 /** What a command printed and how it exited. */
 export interface CommandResult {
@@ -218,7 +226,14 @@ export function servicePath(searchPath: string): string {
     .join(":");
 }
 
-function must(result: CommandResult, action: string): string {
+/**
+ * The output of a command that must succeed.
+ * @param result How the command exited and what it printed.
+ * @param action What the command was for, such as "Fetching main", to start the error with.
+ * @returns The command's standard output, trimmed.
+ * @throws When the command exited with a status other than 0, with the status and what it printed.
+ */
+export function must(result: CommandResult, action: string): string {
   if (result.status !== 0) {
     const detail = (result.stderr || result.stdout).trim();
     throw new Error(`${action} failed with status ${result.status}${detail ? `: ${detail}` : "."}`);
@@ -388,14 +403,23 @@ const changesDependencies = (files: string[]) => files.includes("package-lock.js
 const readCommit = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").trim() || undefined : undefined);
 const short = (commit: string) => commit.slice(0, 7);
 
+const inheritedEnvironment = () =>
+  Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
+
+const failedVersionAlert = (commit: string, message: string): Alert => ({ key: `failed-version-${commit}`, message });
+
 /** What one pass of the supervisor needs. */
 export interface SuperviseOptions {
   /** The service's paths. */
   paths: ServicePaths;
   /** Runs `git`, `npm` and the factory. */
   runner: Runner;
-  /** Tells the owner something went wrong that the service worked around. */
-  alert: (message: string) => void;
+  /**
+   * Tells the owner something went wrong that the service worked around. It
+   * may get the same alert on every pass while the alert is open, and sends
+   * each key once.
+   */
+  alert: (alert: Alert) => void;
   /** Writes a line to the service's log. */
   log: (message: string) => void;
 }
@@ -408,6 +432,14 @@ export interface SuperviseOptions {
  * remembers the failed commit and alerts the owner. Otherwise, when main
  * changed `.sandcastle/`, the service records the commit it ran as the last
  * good version and checks out main for the next pass.
+ *
+ * The alert for a failed version stays open while the service runs a version
+ * from before it, so every pass raises it again. The alert path sends a key
+ * only once, so a raised alert that is already out costs one read of the
+ * status issue, and one that could not be sent goes out on a later pass
+ * without any record of it here. The supervisor also hands each open alert to
+ * the factory's pass in {@link OPEN_ALERTS_VARIABLE}, so the status issue the
+ * pass rewrites lists it.
  * @param options The paths, runner, alert and log.
  * @returns "reload" when the supervisor's own files changed and it should
  *   exit for launchd to start the new code, otherwise "continue".
@@ -419,7 +451,27 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
 
   const current = git(["rev-parse", "HEAD"], "Reading the factory's commit");
   const fallback = readCommit(paths.trial);
-  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, inherit: true }).status;
+  const bad = readCommit(paths.bad);
+  const openAlerts: Alert[] = [];
+  if (bad) {
+    // Status 1 alone means the failed commit is not in the running version's
+    // history. Any other failure, such as a commit Git no longer has, says
+    // nothing about a rollback, so the service logs it instead of alerting.
+    const ancestry = runner("git", ["merge-base", "--is-ancestor", bad, current], inClone);
+    if (ancestry.status === 1) {
+      openAlerts.push(
+        failedVersionAlert(bad, `The factory at ${short(bad)} failed its first pass, so the service runs an earlier version and stays there until main changes .sandcastle/ again.`),
+      );
+    } else if (ancestry.status !== 0) {
+      const detail = (ancestry.stderr || ancestry.stdout).trim();
+      log(`Could not tell whether ${short(bad)}, the version that failed, is in ${short(current)}'s history, so no alert is open for it this pass. git merge-base exited with status ${ancestry.status}${detail ? `: ${detail}` : "."}`);
+    }
+  }
+  for (const open of openAlerts) options.alert(open);
+  // The pass rewrites the status issue, so it gets the open alerts to list
+  // there; without them, the body would say no alert is open while one is.
+  const environment = openAlerts.length > 0 ? { env: { ...inheritedEnvironment(), [OPEN_ALERTS_VARIABLE]: JSON.stringify(openAlerts) } } : {};
+  const status = runner("npx", ["tsx", FACTORY_SCRIPT], { ...inClone, ...environment, inherit: true }).status;
 
   if (fallback) {
     if (status !== 0) {
@@ -431,7 +483,10 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
       writeFileSync(paths.bad, `${current}\n`);
       rmSync(paths.trial, { force: true });
       options.alert(
-        `The factory at ${short(current)} exited with status ${status} during its first pass. The service went back to ${short(fallback)}, the last good version, and stays there until main changes .sandcastle/ again.`,
+        failedVersionAlert(
+          current,
+          `The factory at ${short(current)} exited with status ${status} during its first pass. The service went back to ${short(fallback)}, the last good version, and stays there until main changes .sandcastle/ again.`,
+        ),
       );
       return "continue";
     }
@@ -446,7 +501,6 @@ export function supervisePass(options: SuperviseOptions): "continue" | "reload" 
   git(["fetch", "--quiet", "origin", "main"], "Fetching main");
   const latest = git(["rev-parse", "origin/main"], "Reading main's commit");
   const changed = git(["diff", "--name-only", current, latest], "Comparing the factory with main").split("\n").filter(Boolean);
-  const bad = readCommit(paths.bad);
   const changedSinceBad = bad
     ? git(["diff", "--name-only", bad, latest], "Comparing main with the version that failed").split("\n").filter(Boolean)
     : undefined;
