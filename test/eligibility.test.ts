@@ -36,7 +36,7 @@ import { npmDependencyChanges } from '../src/adapters/npm.ts';
 import { githubFacts } from '../src/adapters/github.ts';
 import { gitlabAdapter } from '../src/adapters/gitlab.ts';
 import { gitlabRecordings, recordedGlab } from './gitlab-recorded.ts';
-import { gitRepo, runCli, stateRoot } from './helpers.ts';
+import { copyGitRepo, gitRepo, runCli, stateRoot } from './helpers.ts';
 import { next } from '../src/index.ts';
 
 const POLICY: Record<string, unknown> = JSON.parse(
@@ -52,23 +52,12 @@ const A = 'agent:test';
 type RatedFinding = FindingInput & { severity: string; triage?: string };
 
 /**
- * A completed, deps-patch review of a lockfile bump, and the facts that make
- * it eligible.
- * @param options The policy, a finding to record, and the classification (null for none).
- * @param options.policy The policy to commit.
- * @param options.finding A finding to record, or null for none.
- * @param options.classify The classification, or null for none.
- * @returns The repository, the review and its state, the facts, and the head.
+ * The review findings and classification vary, but the two commits and
+ * their dependency changes are the same for every case with this policy.
+ * @param policy The policy on main.
+ * @returns The repository, the two commits and the changes between them.
  */
-function eligibleCase({
-  policy = POLICY,
-  finding = null,
-  classify = { category: 'deps-patch', probability: 0.95 },
-}: {
-  policy?: unknown;
-  finding?: RatedFinding | null;
-  classify?: { category: string; probability: number } | null;
-} = {}) {
+function dependencyBump(policy: unknown) {
   const repo = gitRepo(policy);
   repo.git('checkout', '-q', 'main');
   repo.write('package.json', JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.20' } }));
@@ -79,7 +68,7 @@ function eligibleCase({
       packages: { '': {}, 'node_modules/lodash': { version: '4.17.20' } },
     })
   );
-  repo.commit('deps');
+  const base = repo.commit('deps');
   repo.git('checkout', '-q', '-b', 'dependabot/npm/lodash');
   repo.write('package.json', JSON.stringify({ name: 'w', dependencies: { lodash: '^4.17.21' } }));
   repo.write(
@@ -90,6 +79,50 @@ function eligibleCase({
     })
   );
   const head = repo.commit('bump lodash');
+  return {
+    dir: repo.dir,
+    base,
+    head,
+    dependencyChanges: npmDependencyChanges(repo.adapter, base, head),
+  };
+}
+
+const defaultBumpCache = new Map<string, ReturnType<typeof dependencyBump>>();
+
+/**
+ * Memoizes the default dependency bump so filtered runs that never touch git
+ * do not pay to build it during test collection.
+ * @returns The shared default dependency bump fixture.
+ */
+function defaultBump() {
+  let cached = defaultBumpCache.get('default');
+  if (!cached) {
+    cached = dependencyBump(POLICY);
+    defaultBumpCache.set('default', cached);
+  }
+  return cached;
+}
+
+/**
+ * A completed, deps-patch review of a lockfile bump, and the facts that make
+ * it eligible.
+ * @param options The dependency bump, finding and classification.
+ * @param options.bump The repository with the dependency change.
+ * @param options.finding A finding to record, or null for none.
+ * @param options.classify The classification, or null for none.
+ * @returns The repository, the review and its state, the facts, and the head.
+ */
+function eligibleCase({
+  bump = defaultBump(),
+  finding = null,
+  classify = { category: 'deps-patch', probability: 0.95 },
+}: {
+  bump?: ReturnType<typeof dependencyBump>;
+  finding?: RatedFinding | null;
+  classify?: { category: string; probability: number } | null;
+} = {}) {
+  const repo = copyGitRepo(bump);
+  const { head } = repo;
   const review = openReview(stateRoot(), REF);
   review.start({ git: repo.adapter, targetRef: 'main', head, actor: A });
   review.recordRun({
@@ -134,6 +167,7 @@ function eligibleCase({
   const round = state.rounds[1];
   assert.ok(round);
   const local = localFacts({ git: repo.adapter, round, targetRef: 'main', head });
+  assert.equal(local.mergeBase, bump.base);
   const facts = {
     observedAt: '2026-10-20T00:00:00.000Z',
     ...local,
@@ -148,7 +182,7 @@ function eligibleCase({
     },
     approvals: { count: 0, required: 0 },
     branchProtection: { known: true, satisfied: true },
-    dependencyChanges: npmDependencyChanges(repo.adapter, local.mergeBase, head),
+    dependencyChanges: structuredClone(bump.dependencyChanges),
   };
   return { repo, review, state, facts, head };
 }
@@ -414,7 +448,8 @@ test('missing or uncertain classification, or a sensitive category, goes to a pe
 });
 
 test('without merge enabled, nothing is eligible', () => {
-  const off = eligibleCase({ policy: { ...POLICY, actions: { merge: { enabled: false } } } });
+  const bump = dependencyBump({ ...POLICY, actions: { merge: { enabled: false } } });
+  const off = eligibleCase({ bump });
   assert.deepEqual(codes(evaluateEligibility({ state: off.state, facts: off.facts })), [
     'merge-disabled',
   ]);
