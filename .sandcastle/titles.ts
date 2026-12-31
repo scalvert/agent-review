@@ -183,11 +183,23 @@ export function titleProblem(title: string | undefined): string | undefined {
   return undefined;
 }
 
+// Prefixes that make a verb from a verb, such as "reseed" from "seed" or
+// "undid" from "did", so each list covers the prefixed forms of its words.
+// "pre" is left out because "present" would read as "pre" and "sent".
+const VERB_PREFIXES = ["re", "un", "mis", "over", "out", "under", "with", "up"];
+
 // A word that ends in a vowel and "s", such as "alias" or "focus", is usually
 // a base form, while a third person form ends in a consonant or "e" and "s".
 function isInflected(verb: string): boolean {
-  if (IRREGULAR_PAST_FORMS.has(verb)) {
+  if (inVerbList(verb, IRREGULAR_PAST_FORMS)) {
     return true;
   }
-  return !IMPERATIVE_VERBS.has(verb) && /(?:ed|ing|[^aiosu]s)$/.test(verb);
+  return !inVerbList(verb, IMPERATIVE_VERBS) && /(?:ed|ing|[^aiosu]s)$/.test(verb);
+}
+
+function inVerbList(verb: string, list: ReadonlySet<string>): boolean {
+  return (
+    list.has(verb) ||
+    VERB_PREFIXES.some((prefix) => verb.startsWith(prefix) && list.has(verb.slice(prefix.length)))
+  );
 }
