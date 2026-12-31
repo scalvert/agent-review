@@ -19,6 +19,31 @@ export function readPullRequestDescription(output: string): string | undefined {
 }
 
 /**
+ * Exit status `main.ts` returns when a description-only `gh pr edit` fails.
+ * `factory.ts` maps this to `stopped` rather than `failed`, so a transient
+ * GitHub API error does not discard the pull request and its branch.
+ */
+export const EDIT_FAILED_EXIT_CODE = 4;
+
+/**
+ * Finds issue numbers closed by the description other than the run's assigned
+ * issue. The factory works only on issues the repository owner opened, so an
+ * implementer description must not add closing references to other issues.
+ * @param description The implementer's description.
+ * @param issue The assigned issue number.
+ * @returns Sorted unique issue numbers closed by the description other than `issue`.
+ */
+export function foreignClosingIssues(description: string, issue: number): number[] {
+  const pattern = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)\b/gi;
+  const foreign = new Set<number>();
+  for (const match of description.matchAll(pattern)) {
+    const number = Number(match[1]);
+    if (Number.isInteger(number) && number !== issue) foreign.add(number);
+  }
+  return [...foreign].sort((left, right) => left - right);
+}
+
+/**
  * The body the factory sets on the pull request. The reviewer reads the issue
  * through the pull request's closing references, so the body ends with a
  * `Closes #<issue>` line unless the description already has that exact line.
@@ -55,6 +80,8 @@ export type RunStep =
  * @param run.mayCommitNothing Whether a run with no commits still goes on to
  *   the checks and the push, as on a Dependabot branch, where the update
  *   itself is the change.
+ * @param run.hasUncommittedChanges Whether the run left uncommitted changes in
+ *   its worktree, which must not pass as a description-only update.
  * @returns Refuse with the reason, edit the body only, or check and push.
  */
 export function runStep(run: {
@@ -64,14 +91,32 @@ export function runStep(run: {
   issue: number;
   mayDescribe: boolean;
   mayCommitNothing: boolean;
+  hasUncommittedChanges?: boolean;
 }): RunStep {
   const description = run.mayDescribe ? readPullRequestDescription(run.output) : undefined;
-  const body = description === undefined ? undefined : pullRequestBody(description, run.issue);
   if (!run.completionSignaled) {
     return { action: "refuse", reason: `${run.commits} commit(s), no completion signal.` };
   }
+  if (description !== undefined) {
+    const foreign = foreignClosingIssues(description, run.issue);
+    if (foreign.length > 0) {
+      return {
+        action: "refuse",
+        reason: `description closes issue(s) other than #${run.issue}: ${foreign.map((number) => `#${number}`).join(", ")}.`,
+      };
+    }
+  }
+  const body = description === undefined ? undefined : pullRequestBody(description, run.issue);
   if (run.commits > 0 || run.mayCommitNothing) return { action: "publish", body };
-  if (body !== undefined) return { action: "describe", body };
+  if (body !== undefined) {
+    if (run.hasUncommittedChanges) {
+      return {
+        action: "refuse",
+        reason: "0 commit(s) with uncommitted changes left in the worktree.",
+      };
+    }
+    return { action: "describe", body };
+  }
   return {
     action: "refuse",
     reason: run.mayDescribe
@@ -98,4 +143,66 @@ export function describePullRequest(
   }
   edit(pullRequest.url, body);
   return undefined;
+}
+
+/**
+ * Executes a description-only step on the branch's open pull request.
+ * @param options The callbacks for listing and editing the pull request, and logging.
+ * @param options.body The new pull request body.
+ * @param options.openPullRequests Lists the branch's open pull requests.
+ * @param options.editBody Replaces a pull request's body.
+ * @param options.log Logs a status line on success.
+ * @param options.error Logs an error line on failure.
+ * @returns Process exit code: 0 on success, 1 if no PR is open, or {@link EDIT_FAILED_EXIT_CODE} on edit failure.
+ */
+export function applyDescribeStep(options: {
+  body: string;
+  openPullRequests: () => readonly { url: string }[];
+  editBody: (url: string, body: string) => void;
+  log: (message: string) => void;
+  error: (message: string) => void;
+}): number {
+  const open = options.openPullRequests();
+  try {
+    const problem = describePullRequest(open, options.body, options.editBody);
+    if (problem !== undefined) {
+      options.error(`Nothing changed: ${problem}`);
+      return 1;
+    }
+  } catch (caught) {
+    options.error(`Editing the pull request description failed: ${(caught as Error).message}`);
+    return EDIT_FAILED_EXIT_CODE;
+  }
+  options.log(`Replaced the description of ${open[0]?.url}. The run made no commits, so nothing was checked or pushed.`);
+  return 0;
+}
+
+/**
+ * Replaces the open pull request's body after a successful push. Failures are
+ * logged as warnings so a transient GitHub error never discards pushed commits.
+ * @param options The open pull requests, body, edit callback, and loggers.
+ * @param options.open The branch's open pull requests.
+ * @param options.body The new pull request body, if one was supplied.
+ * @param options.editBody Replaces a pull request's body.
+ * @param options.log Logs a status line on success.
+ * @param options.error Logs a warning if the edit fails.
+ */
+export function applyPostPushDescription(options: {
+  open: readonly { url: string }[];
+  body: string | undefined;
+  editBody: (url: string, body: string) => void;
+  log: (message: string) => void;
+  error: (message: string) => void;
+}): void {
+  if (options.body === undefined) return;
+  try {
+    const problem = describePullRequest(options.open, options.body, options.editBody);
+    if (problem === undefined) {
+      options.log(`Replaced the description of ${options.open[0]?.url}.`);
+    }
+  } catch (caught) {
+    options.error(
+      `Warning: pushed to ${options.open[0]?.url}, but editing its description failed: ${(caught as Error).message}`,
+    );
+  }
 }

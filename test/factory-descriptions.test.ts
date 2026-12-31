@@ -3,7 +3,10 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
 import {
+  applyDescribeStep,
+  applyPostPushDescription,
   describePullRequest,
+  EDIT_FAILED_EXIT_CODE,
   readPullRequestDescription,
   runStep,
 } from '../.sandcastle/descriptions.ts';
@@ -46,7 +49,6 @@ test('a description from a run with no commits replaces the open pull request bo
         '<pr-description>',
         'The failure ran on a branch cut before #54.',
         '',
-        'Closes #94',
         'Closes #107',
         '</pr-description>'
       )
@@ -57,7 +59,7 @@ test('a description from a run with no commits replaces the open pull request bo
   assert.deepEqual(applyToOpenPullRequest(step), [
     {
       url: PULL_REQUEST_URL,
-      body: 'The failure ran on a branch cut before #54.\n\nCloses #94\nCloses #107',
+      body: 'The failure ran on a branch cut before #54.\n\nCloses #107',
     },
   ]);
 });
@@ -74,13 +76,39 @@ test('a description that does not close the issue gets a closing line', () => {
   ]);
 });
 
-test('a description closing a different issue with a longer number still gets a closing line', () => {
-  const step = runStep(
-    reviewPass(agentOutput('<pr-description>', 'Fixes #1070', '</pr-description>'))
+test('a description that closes another issue is refused on both describe and publish runs', () => {
+  const output = agentOutput(
+    '<pr-description>',
+    'The flake came from rounding.',
+    '',
+    'Closes #107',
+    'Fixes #1070',
+    'Closes #200',
+    '</pr-description>'
   );
 
-  assert.equal(step.action, 'describe');
-  assert.equal(step.action === 'describe' && step.body, 'Fixes #1070\n\nCloses #107');
+  assert.deepEqual(runStep(reviewPass(output, 0)), {
+    action: 'refuse',
+    reason: 'description closes issue(s) other than #107: #200, #1070.',
+  });
+  assert.deepEqual(runStep(reviewPass(output, 1)), {
+    action: 'refuse',
+    reason: 'description closes issue(s) other than #107: #200, #1070.',
+  });
+});
+
+test('a description-only run with uncommitted changes in the worktree is refused', () => {
+  const step = runStep({
+    ...reviewPass(
+      agentOutput('<pr-description>', 'The flake came from rounding.', '</pr-description>')
+    ),
+    hasUncommittedChanges: true,
+  });
+
+  assert.deepEqual(step, {
+    action: 'refuse',
+    reason: '0 commit(s) with uncommitted changes left in the worktree.',
+  });
 });
 
 test('a closing keyword other than the exact closing line still gets a closing line', () => {
@@ -196,4 +224,82 @@ test('the last tag in the output is the description, as Sandcastle reads a tag',
 test('an empty or unclosed tag gives no description', () => {
   assert.equal(readPullRequestDescription('<pr-description>\n  \n</pr-description>'), undefined);
   assert.equal(readPullRequestDescription('<pr-description>\nThe cause.'), undefined);
+});
+
+test('applyDescribeStep edits the open pull request and returns 0, or EDIT_FAILED_EXIT_CODE when edit throws', () => {
+  const edits: { url: string; body: string }[] = [];
+  const logs: string[] = [];
+  const errors: string[] = [];
+
+  const okCode = applyDescribeStep({
+    body: 'New body.\n\nCloses #107',
+    openPullRequests: () => [{ url: PULL_REQUEST_URL }],
+    editBody: (url, body) => {
+      edits.push({ url, body });
+    },
+    log: (message) => {
+      logs.push(message);
+    },
+    error: (message) => {
+      errors.push(message);
+    },
+  });
+
+  assert.equal(okCode, 0);
+  assert.deepEqual(edits, [{ url: PULL_REQUEST_URL, body: 'New body.\n\nCloses #107' }]);
+  assert.equal(errors.length, 0);
+  assert.match(logs[0] ?? '', /Replaced the description/);
+
+  const failCode = applyDescribeStep({
+    body: 'New body.\n\nCloses #107',
+    openPullRequests: () => [{ url: PULL_REQUEST_URL }],
+    editBody: () => {
+      throw new Error('502 Bad Gateway');
+    },
+    log: () => {},
+    error: (message) => {
+      errors.push(message);
+    },
+  });
+
+  assert.equal(failCode, EDIT_FAILED_EXIT_CODE);
+  assert.match(errors[0] ?? '', /502 Bad Gateway/);
+});
+
+test('applyPostPushDescription edits the body after push and only warns when edit throws', () => {
+  const edits: { url: string; body: string }[] = [];
+  const logs: string[] = [];
+  const errors: string[] = [];
+
+  applyPostPushDescription({
+    open: [{ url: PULL_REQUEST_URL }],
+    body: 'Updated body.\n\nCloses #107',
+    editBody: (url, body) => {
+      edits.push({ url, body });
+    },
+    log: (message) => {
+      logs.push(message);
+    },
+    error: (message) => {
+      errors.push(message);
+    },
+  });
+
+  assert.deepEqual(edits, [{ url: PULL_REQUEST_URL, body: 'Updated body.\n\nCloses #107' }]);
+  assert.match(logs[0] ?? '', /Replaced the description/);
+  assert.equal(errors.length, 0);
+
+  applyPostPushDescription({
+    open: [{ url: PULL_REQUEST_URL }],
+    body: 'Updated body.\n\nCloses #107',
+    editBody: () => {
+      throw new Error('rate limited');
+    },
+    log: () => {},
+    error: (message) => {
+      errors.push(message);
+    },
+  });
+
+  assert.match(errors[0] ?? '', /Warning: pushed to .*rate limited/);
 });

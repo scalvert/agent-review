@@ -15,6 +15,7 @@ import {
   type PackageFiles,
 } from "./dependabot.ts";
 import { cleanLog, fileFlake, FLAKE_LABEL, queueOrder } from "./flakes.ts";
+import { EDIT_FAILED_EXIT_CODE } from "./descriptions.ts";
 import { blockers, buildWithRecovery, type AttemptResult, type BuildOutcome } from "./recovery.ts";
 import { keepAwake } from "./service.ts";
 
@@ -383,7 +384,11 @@ async function reviewAndCheck(
       if (review === MAX_REVIEWS) {
         return failed(`the reviewer still asked for changes on #${pr.number} after ${MAX_REVIEWS} reviews.`, findings);
       }
-      if (fix(findings.file) !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
+      const fixStatus = fix(findings.file);
+      if (fixStatus === EDIT_FAILED_EXIT_CODE) {
+        return stopped(`editing the pull request description of #${pr.number} failed.`);
+      }
+      if (fixStatus !== 0) return failed(`the fix for the review of #${pr.number} did not land.`, findings);
     }
 
     const reviewed = openPullRequest(branch);
@@ -396,7 +401,11 @@ async function reviewAndCheck(
       return failed(`CI still failed on #${pr.number} after ${MAX_CI_FIXES} fixes from its CI logs.`, ciFeedback);
     }
     console.log(`CI failed on #${pr.number}; giving the implementer the failed jobs' logs (fix ${ciFix + 1} of ${MAX_CI_FIXES}).`);
-    if (fix(ciFeedback.file) !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
+    const ciFixStatus = fix(ciFeedback.file);
+    if (ciFixStatus === EDIT_FAILED_EXIT_CODE) {
+      return stopped(`editing the pull request description of #${pr.number} failed.`);
+    }
+    if (ciFixStatus !== 0) return failed(`the fix for the CI failure on #${pr.number} did not land.`, ciFeedback);
   }
 }
 

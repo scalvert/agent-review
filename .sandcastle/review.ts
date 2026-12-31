@@ -51,16 +51,20 @@ if (pr.state !== "OPEN") {
 }
 
 // A Dependabot pull request names no issue, so the reviewer gets the task the
-// fixing agent got, which holds the rules for a dependency fix.
+// fixing agent got, which holds the rules for a dependency fix. Only issues
+// opened by the repository owner are included, matching the factory's trust
+// boundary.
+const repoOwner = gh(["repo", "view", "--json", "owner", "--jq", ".owner.login"]);
 const issueText =
   pr.author.login === DEPENDABOT_AUTHOR
     ? dependabotTask(prNumber, parseUpdate(pr.title, pr.body))
     : pr.closingIssuesReferences
-        .map(({ number }) => {
+        .flatMap(({ number }) => {
           const issue = JSON.parse(
-            gh(["issue", "view", String(number), "--json", "title,body"]),
-          ) as { title: string; body: string };
-          return `Issue #${number}: ${issue.title}\n\n${issue.body}`;
+            gh(["issue", "view", String(number), "--json", "title,body,author"]),
+          ) as { title: string; body: string; author: { login: string } };
+          if (issue.author.login !== repoOwner) return [];
+          return [`Issue #${number}: ${issue.title}\n\n${issue.body}`];
         })
         .join("\n\n") || "The pull request names no issue. Review it against its title.";
 

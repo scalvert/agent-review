@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { claudeCode } from "@ai-hero/sandcastle";
-import { describePullRequest, runStep } from "./descriptions.ts";
+import { applyDescribeStep, applyPostPushDescription, runStep } from "./descriptions.ts";
 import { runInSeatbelt } from "./logins.ts";
 import { DEPENDABOT_AUTHOR, dependabotTask, parseUpdate } from "./dependabot.ts";
 
@@ -239,6 +239,7 @@ const step = runStep({
   issue: issueNumber,
   mayDescribe: !pullRequestMode && !rebaseMode,
   mayCommitNothing: pullRequestMode,
+  hasUncommittedChanges: result.preservedWorktreePath !== undefined,
 });
 if (step.action === "refuse") {
   console.error(`No pull request opened: ${step.reason} Run log: ${result.logFilePath ?? ".sandcastle/logs/"}`);
@@ -251,14 +252,15 @@ const editBody = (url: string, body: string) => gh(["pr", "edit", url, "--body-f
 
 // The branch is what the last push left, so only the description changes.
 if (step.action === "describe") {
-  const open = openPullRequests();
-  const problem = describePullRequest(open, step.body, editBody);
-  if (problem !== undefined) {
-    console.error(`Nothing changed: ${problem}`);
-    process.exit(1);
-  }
-  console.log(`Replaced the description of ${open[0]?.url}. The run made no commits, so nothing was checked or pushed.`);
-  process.exit(0);
+  process.exit(
+    applyDescribeStep({
+      body: step.body,
+      openPullRequests,
+      editBody,
+      log: console.log,
+      error: console.error,
+    }),
+  );
 }
 
 /**
@@ -326,10 +328,13 @@ execFileSync("git", ["push", ...lease, "--set-upstream", "origin", result.branch
 
 if (open[0]) {
   console.log(`Pushed to the open pull request: ${open[0].url}`);
-  if (step.body !== undefined) {
-    describePullRequest(open, step.body, editBody);
-    console.log(`Replaced the description of ${open[0].url}.`);
-  }
+  applyPostPushDescription({
+    open,
+    body: step.body,
+    editBody,
+    log: console.log,
+    error: console.error,
+  });
 } else {
   const commits = git(["log", "--format=- %h %s", `origin/${baseBranch}..${result.branch}`]);
   const url = gh([
