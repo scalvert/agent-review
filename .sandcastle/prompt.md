@@ -59,7 +59,7 @@ When the issue's "Done when" line is true and everything is committed, output
 <promise>COMPLETE</promise>. If you are blocked, explain why and do not output
 the signal.
 
-End your final message with the pull request's title on a line of its own, such
-as `<pr-title>feat: add the threads command</pr-title>`. Write it as a
+End your final message, after the signal, with the pull request's title alone
+on its last line, such as `<pr-title>feat: add the threads command</pr-title>`. Write it as a
 conventional commit that describes the whole change, not one commit. The
 factory opens a new pull request only under this title.
